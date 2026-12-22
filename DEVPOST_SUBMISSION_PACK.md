@@ -100,7 +100,7 @@ scripts/check.js        Automated verification (syntax, URLs, paths)
 ## Testing & Verification
 
 - **363 deterministic unit tests** passing (0 failures)
-- **29 automated checks** passing via `npm run check`
+- **35 automated checks** passing via `npm run check`
 - Test coverage includes:
   - Exact closed-form beam formula verification
   - Equilibrium checks (R_A + R_B = total load)

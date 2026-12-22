@@ -162,8 +162,12 @@ function initPresets() {
   }
 }
 
+function findPreset(id) {
+  return PRESETS[id] || PRESET_LIST.find((p) => p.id === id);
+}
+
 function loadPreset(id) {
-  const preset = PRESETS[id];
+  const preset = findPreset(id);
   if (!preset) return;
 
   state.activePreset = id;
@@ -486,7 +490,7 @@ function initPavementTab() {
 }
 
 function solvePavementTab() {
-  const preset = PRESETS[state.activePreset];
+  const preset = findPreset(state.activePreset);
   const duration = parseFloat($('#pave-duration').value);
   const speed = parseFloat($('#pave-speed').value);
   const roughness = parseFloat($('#pave-roughness').value);
@@ -763,7 +767,7 @@ function renderAssetTable() {
 }
 
 function printReport() {
-  const preset = PRESETS[state.activePreset];
+  const preset = findPreset(state.activePreset);
   const reportHtml = generateInspectionReport({
     preset,
     beamResult: state.beamResult,

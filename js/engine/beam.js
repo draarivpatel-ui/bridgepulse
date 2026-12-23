@@ -31,7 +31,7 @@ export function mulberry32(seed) {
  * @param {number} config.L - span length (m)
  * @param {number} config.w - uniform dead load (kN/m)
  * @param {Array<{P:number, a:number}>} config.pointLoads - point loads (kN) at positions (m from left)
- * @param {number} config.E - Young's modulus (kN/m^2, e.g. 200e6 for steel in kN/m^2)
+ * @param {number} config.E - Young's modulus (kN/m^2, e.g. 200e6 for steel). Internally converted to N/m^2 for natural frequency calculation.
  * @param {number} config.I - moment of inertia (m^4)
  * @param {number} config.c - distance from neutral axis to extreme fiber (m)
  * @param {number} [config.mBar] - mass per unit length (kg/m) for natural frequency
@@ -72,21 +72,34 @@ export function solveBeam(config) {
     computeDeflection(supportType, x, L, w, pointLoads, reactions, EI)
   );
 
+  // Live-load-only deflection (point loads only, w=0) for AASHTO L/800 check.
+  // AASHTO LRFD deflection criteria apply to live load alone, not dead + live.
+  const liveReactions = computeReactions(supportType, L, 0, pointLoads);
+  const liveDeflection = xs.map((x) =>
+    computeDeflection(supportType, x, L, 0, pointLoads, liveReactions, EI)
+  );
+
   // Find max values
   const maxMoment = Math.max(...moment.map(Math.abs));
   const maxShear = Math.max(...shear.map(Math.abs));
   const maxStress = Math.max(...stress.map(Math.abs));
   const maxDeflection = Math.max(...deflection.map(Math.abs));
+  const liveLoadMaxDeflection = liveDeflection.length > 0
+    ? Math.max(...liveDeflection.map(Math.abs))
+    : 0;
 
-  // AASHTO L/800 deflection limit
+  // AASHTO L/800 deflection limit (live load only per AASHTO LRFD)
   const deflectionLimit = L / 800;
-  const deflectionPass = maxDeflection <= deflectionLimit;
-  const deflectionRatio = maxDeflection / deflectionLimit;
+  const deflectionPass = liveLoadMaxDeflection <= deflectionLimit;
+  const deflectionRatio = deflectionLimit > 0 ? liveLoadMaxDeflection / deflectionLimit : 0;
 
   // Fundamental natural frequency: f1 = (pi / (2 * L^2)) * sqrt(E * I / m_bar)
+  // E is provided in kN/m^2; convert to N/m^2 (Pa) by multiplying by 1000
+  // so units are consistent with mBar in kg/m.
   let f1 = null;
   if (mBar > 0) {
-    f1 = (Math.PI / (2 * L * L)) * Math.sqrt((E * I) / mBar);
+    const E_Pa = E * 1000; // kN/m^2 -> N/m^2
+    f1 = (Math.PI / (2 * L * L)) * Math.sqrt((E_Pa * I) / mBar);
   }
 
   return {
@@ -104,10 +117,12 @@ export function solveBeam(config) {
     moment,
     stress,
     deflection,
+    liveDeflection,
     maxMoment,
     maxShear,
     maxStress,
     maxDeflection,
+    liveLoadMaxDeflection,
     deflectionLimit,
     deflectionPass,
     deflectionRatio,

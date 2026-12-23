@@ -66,6 +66,16 @@ describe('AASHTO Categories', () => {
       assert.ok(values[i] < values[i - 1], `A should decrease: ${values}`);
     }
   });
+
+  test('exact AASHTO LRFD SI constants (Table 6.6.1.2.5-1, MPa^3)', () => {
+    // Published AASHTO LRFD SI values. Regression guard against the previously
+    // inflated constants (16x-31x too large) that overstated fatigue life.
+    assert.equal(AASHTO_CATEGORIES.A.A, 8.20e12); // 820e10
+    assert.equal(AASHTO_CATEGORIES.B.A, 3.93e12); // 393e10
+    assert.equal(AASHTO_CATEGORIES.C.A, 1.44e12); // 144e10
+    assert.equal(AASHTO_CATEGORIES.D.A, 7.20e11); // 72e10
+    assert.equal(AASHTO_CATEGORIES.E.A, 3.60e11); // 36e10
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -124,9 +134,24 @@ describe('cyclesToFailure', () => {
   });
 
   test('specific known value: Category C at 100 MPa', () => {
-    // N = 4.416e13 / 100^3 = 4.416e13 / 1e6 = 4.416e7
+    // AASHTO LRFD Table 6.6.1.2.5-1 (SI): Category C, A = 1.44e12 MPa^3
+    // N = 1.44e12 / 100^3 = 1.44e12 / 1e6 = 1.44e6 cycles
     const N = cyclesToFailure(100, 'C');
-    approxEqual(N, 4.416e7, 1e-6);
+    approxEqual(N, 1.44e6, 1e-6);
+  });
+
+  test('hand-worked N values for all categories at 200 MPa', () => {
+    // N = A / sigma^3 with sigma = 200 MPa (above every category threshold)
+    // A: 8.20e12 / 8e6 = 1.025e6
+    // B: 3.93e12 / 8e6 = 4.9125e5
+    // C: 1.44e12 / 8e6 = 1.80e5
+    // D: 7.20e11 / 8e6 = 9.0e4
+    // E: 3.60e11 / 8e6 = 4.5e4
+    approxEqual(cyclesToFailure(200, 'A'), 1.025e6, 1e-10);
+    approxEqual(cyclesToFailure(200, 'B'), 4.9125e5, 1e-10);
+    approxEqual(cyclesToFailure(200, 'C'), 1.80e5, 1e-10);
+    approxEqual(cyclesToFailure(200, 'D'), 9.0e4, 1e-10);
+    approxEqual(cyclesToFailure(200, 'E'), 4.5e4, 1e-10);
   });
 });
 
@@ -328,11 +353,17 @@ describe('minerDamage', () => {
 // ---------------------------------------------------------------------------
 
 describe('remainingLife', () => {
-  // Use higher stresses and more cycles to ensure measurable damage within maxYears
+  // Calibrated for the published AASHTO constants (Category C, A = 1.44e12) so
+  // annual damage is ~0.19/year: the projection spans multiple years, which
+  // makes growth rate and current damage measurably affect remaining life.
+  // Annual damage per bin = n * sigma^3 / A:
+  //   50000 * 120^3 / 1.44e12 = 0.060
+  //   30000 * 150^3 / 1.44e12 = 0.070
+  //   10000 * 200^3 / 1.44e12 = 0.056
   const spectrum = [
-    { n: 500000, deltaSigma: 120 },
-    { n: 300000, deltaSigma: 150 },
-    { n: 100000, deltaSigma: 200 },
+    { n: 50000, deltaSigma: 120 },
+    { n: 30000, deltaSigma: 150 },
+    { n: 10000, deltaSigma: 200 },
   ];
 
   test('returns Infinity when all stresses below threshold', () => {

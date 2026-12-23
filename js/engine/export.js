@@ -20,9 +20,10 @@ export function beamToCSV(result) {
   lines.push(`# Max Moment (kN-m),${result.maxMoment.toFixed(4)}`);
   lines.push(`# Max Shear (kN),${result.maxShear.toFixed(4)}`);
   lines.push(`# Max Stress (kN/m^2),${result.maxStress.toFixed(4)}`);
-  lines.push(`# Max Deflection (m),${result.maxDeflection.toFixed(6)}`);
-  lines.push(`# Deflection Limit L/800 (m),${result.deflectionLimit.toFixed(6)}`);
-  lines.push(`# Deflection Pass,${result.deflectionPass}`);
+  lines.push(`# Max Deflection Total (m),${result.maxDeflection.toFixed(6)}`);
+  lines.push(`# Max Deflection Live Load (m),${(result.liveLoadMaxDeflection ?? 0).toFixed(6)}`);
+  lines.push(`# AASHTO L/800 Live Load Limit (m),${result.deflectionLimit.toFixed(6)}`);
+  lines.push(`# AASHTO L/800 Live Load Pass,${result.deflectionPass}`);
   if (result.f1) lines.push(`# Natural Frequency f1 (Hz),${result.f1.toFixed(4)}`);
   lines.push('');
   lines.push('x_m,shear_kN,moment_kNm,stress_kNm2,deflection_m');
@@ -189,8 +190,9 @@ ${beamResult ? `
   <tr><td>Max Bending Moment</td><td>${beamResult.maxMoment.toFixed(2)} kN-m</td><td></td></tr>
   <tr><td>Max Shear Force</td><td>${beamResult.maxShear.toFixed(2)} kN</td><td></td></tr>
   <tr><td>Max Flexural Stress</td><td>${(beamResult.maxStress / 1000).toFixed(2)} MPa</td><td></td></tr>
-  <tr><td>Max Deflection</td><td>${(beamResult.maxDeflection * 1000).toFixed(2)} mm</td><td></td></tr>
-  <tr><td>AASHTO L/800 Limit</td><td>${(beamResult.deflectionLimit * 1000).toFixed(2)} mm</td><td class="${beamResult.deflectionPass ? 'pass' : 'fail'}">${beamResult.deflectionPass ? 'PASS' : 'FAIL'}</td></tr>
+  <tr><td>Max Deflection (Total)</td><td>${(beamResult.maxDeflection * 1000).toFixed(2)} mm</td><td></td></tr>
+  <tr><td>Max Deflection (Live Load)</td><td>${((beamResult.liveLoadMaxDeflection ?? 0) * 1000).toFixed(2)} mm</td><td></td></tr>
+  <tr><td>AASHTO L/800 (Live Load) Limit</td><td>${(beamResult.deflectionLimit * 1000).toFixed(2)} mm</td><td class="${beamResult.deflectionPass ? 'pass' : 'fail'}">${beamResult.deflectionPass ? 'PASS' : 'FAIL'}</td></tr>
   ${beamResult.f1 ? `<tr><td>Fundamental Frequency</td><td>${beamResult.f1.toFixed(3)} Hz</td><td></td></tr>` : ''}
 </table>
 ` : ''}
@@ -200,7 +202,9 @@ ${fatigueResult ? `
 <table>
   <tr><th>Parameter</th><th>Value</th></tr>
   <tr><td>AASHTO Detail Category</td><td>${fatigueResult.category}</td></tr>
-  <tr><td>Cumulative Damage (Miner's D)</td><td>${fatigueResult.D?.toFixed(4) || 'N/A'}</td></tr>
+  ${fatigueResult.currentDamage !== undefined ? `<tr><td>Prior Cumulative Damage D0</td><td>${fatigueResult.currentDamage.toFixed(4)}</td></tr>` : ''}
+  ${fatigueResult.annualD !== undefined ? `<tr><td>Annual Damage (Miner's D)</td><td>${fatigueResult.annualD.toExponential(3)}</td></tr>` : ''}
+  <tr><td>Total Cumulative Damage</td><td>${fatigueResult.D?.toFixed(4) || 'N/A'}</td></tr>
   <tr><td>Failure Status (D &gt;= 1)</td><td class="${fatigueResult.failed ? 'fail' : 'pass'}">${fatigueResult.failed ? 'FAILURE PREDICTED' : 'SAFE'}</td></tr>
   ${fatigueResult.yearsRemaining !== undefined ? `<tr><td>Remaining Service Life</td><td>${fatigueResult.yearsRemaining === Infinity ? 'Infinite (below threshold)' : fatigueResult.yearsRemaining.toFixed(1) + ' years'}</td></tr>` : ''}
 </table>

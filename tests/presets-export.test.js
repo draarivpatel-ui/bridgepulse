@@ -418,6 +418,37 @@ describe('generateInspectionReport', () => {
     assert.ok(html.includes('PASS') || html.includes('FAIL'));
   });
 
+  test('fatigue section reports total cumulative damage including prior damage', () => {
+    // Regression: status previously ignored currentDamage, so a bridge with
+    // D0 >= 1.0 could be reported SAFE with 0 years remaining.
+    const html = generateInspectionReport({
+      preset: getPreset('aging-rural-truss'),
+      beamResult: null,
+      fatigueResult: {
+        category: 'E',
+        D: 1.05, // total = currentDamage + annualD
+        annualD: 0.05,
+        currentDamage: 1.0,
+        failed: true,
+        yearsRemaining: 0,
+      },
+      pavementResult: null,
+      optimizerResult: null,
+    });
+    assert.ok(html.includes('Prior Cumulative Damage D0'));
+    assert.ok(html.includes('Annual Damage'));
+    assert.ok(html.includes('Total Cumulative Damage'));
+    assert.ok(html.includes('1.0500'));
+    assert.ok(html.includes('FAILURE PREDICTED'));
+    assert.ok(!html.includes('>SAFE<'));
+  });
+
+  test('beam section labels the deflection check as live-load', () => {
+    const html = generateInspectionReport(fullData);
+    assert.ok(html.includes('AASHTO L/800 (Live Load)'));
+    assert.ok(html.includes('Max Deflection (Live Load)'));
+  });
+
   test('is deterministic with same input', () => {
     const html1 = generateInspectionReport(fullData);
     const html2 = generateInspectionReport(fullData);
@@ -574,5 +605,26 @@ describe('Presets: Engine integration', () => {
 
     // Category E with current damage 0.62 should be worse than Category B with 0.15
     assert.ok(rural.fatigue.currentDamage > interstate.fatigue.currentDamage);
+  });
+
+  test('all 4 presets pass the AASHTO L/800 live-load deflection check', () => {
+    // Regression: the check previously included dead load, which falsely
+    // failed 3 of 4 presets including the default good-condition bridge.
+    for (const preset of PRESET_LIST) {
+      const result = solveBeam({ ...preset.beam, samples: 200 });
+      assert.ok(result.deflectionPass,
+        `${preset.id}: live-load deflection ${(result.liveLoadMaxDeflection * 1000).toFixed(1)} mm ` +
+        `exceeds L/800 limit ${(result.deflectionLimit * 1000).toFixed(1)} mm`);
+      assert.ok(result.deflectionRatio <= 1, `${preset.id}: ratio ${result.deflectionRatio}`);
+    }
+  });
+
+  test('default Interstate preset natural frequency is ~1.81 Hz', () => {
+    // Regression: E in kN/m^2 was used with mass in kg/m without the kN->N
+    // conversion, making f1 ~32x too low (0.057 Hz instead of 1.81 Hz).
+    const preset = getPreset('interstate-steel-girder');
+    const result = solveBeam({ ...preset.beam, samples: 50 });
+    assert.ok(result.f1 > 1.7 && result.f1 < 1.9,
+      `f1 ${result.f1} Hz outside expected 1.7-1.9 Hz band`);
   });
 });

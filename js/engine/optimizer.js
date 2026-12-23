@@ -226,14 +226,15 @@ function knapsackOptimize(assets, budget, weights) {
  * @param {number} maxBudget
  * @param {number} steps - number of budget steps to evaluate
  * @param {Object} weights
+ * @param {string} method - 'bcr' (greedy) | 'knapsack' (DP), matches optimizePortfolio
  * @returns {Array<{budget:number, benefit:number, count:number, utilization:number}>}
  */
-export function paretoFrontier(assets, maxBudget, steps = 20, weights = {}) {
+export function paretoFrontier(assets, maxBudget, steps = 20, weights = {}, method = 'bcr') {
   const results = [];
 
   for (let i = 1; i <= steps; i++) {
     const budget = (i / steps) * maxBudget;
-    const result = bcrGreedyOptimize(assets, budget, weights);
+    const result = optimizePortfolio(assets, budget, { weights, method });
     results.push({
       budget,
       benefit: result.totalBenefit,
@@ -312,16 +313,24 @@ export function generateSyntheticPortfolio(seed = 42, count = 12) {
   };
 
   const assets = [];
-  const types = ['bridge', 'road'];
-  const names = [
+  // Name pools separated by type to avoid mismatches (e.g. "Riverside Bridge" as a road)
+  const bridgeNames = [
     'Main St Overpass', 'Riverside Bridge', 'Oak Avenue Span',
-    'Highway 101 Interchange', 'Mill Creek Crossing', 'Downtown Viaduct',
-    'Elm Street Corridor', 'Industrial Park Road', 'Lake View Drive',
-    'County Line Bridge', 'Commerce Way', 'Heritage Trail Bridge',
+    'Mill Creek Crossing', 'Downtown Viaduct', 'County Line Bridge',
+    'Heritage Trail Bridge', 'Harbor View Span', 'Memorial Bridge',
+    'Cedar Ridge Crossing', 'Union Street Viaduct', 'Foundry Bridge',
+  ];
+  const roadNames = [
+    'Highway 101 Interchange', 'Elm Street Corridor', 'Industrial Park Road',
+    'Lake View Drive', 'Commerce Way', 'Airport Boulevard',
+    'River Road', 'Technology Drive', 'Commerce Way Extension',
+    'Maple Avenue', 'Industrial Parkway', 'Sunset Boulevard',
   ];
 
   for (let i = 0; i < count; i++) {
-    const type = types[i % 2];
+    const type = i % 2 === 0 ? 'bridge' : 'road';
+    const namePool = type === 'bridge' ? bridgeNames : roadNames;
+    const nameIdx = Math.floor(i / 2) % namePool.length;
     const condition = 20 + rand() * 60; // 20-80
     const riskScore = 0.1 + rand() * 0.7; // 0.1-0.8
     const trafficVolume = type === 'bridge' ? 5000 + rand() * 45000 : 2000 + rand() * 28000;
@@ -332,7 +341,7 @@ export function generateSyntheticPortfolio(seed = 42, count = 12) {
 
     assets.push({
       id: `asset-${i + 1}`,
-      name: names[i % names.length],
+      name: namePool[nameIdx],
       type,
       condition: Math.round(condition * 10) / 10,
       riskScore: Math.round(riskScore * 1000) / 1000,

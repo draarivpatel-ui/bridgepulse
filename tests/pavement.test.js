@@ -18,6 +18,7 @@ import {
   exportAccelCSV,
   analyzePavement,
 } from '../js/engine/pavement.js';
+import { PRESET_LIST, getPreset } from '../js/engine/presets.js';
 
 function approxEqual(actual, expected, tolerance = 1e-6) {
   const diff = Math.abs(actual - expected);
@@ -787,5 +788,95 @@ describe('Pavement: Detection metrics', () => {
     const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
 
     assert.ok(f1 >= 0.5, `F1 score ${f1.toFixed(2)} below 0.5 (P=${precision.toFixed(2)}, R=${recall.toFixed(2)})`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pavement: Preset accuracy regression tests
+// ---------------------------------------------------------------------------
+
+describe('Pavement: Preset accuracy', () => {
+  function analyzePreset(preset) {
+    const cfg = preset.pavement;
+    const trace = generateSyntheticTrace(cfg);
+    return analyzePavement({
+      accel: trace.accel,
+      distance: trace.distance,
+      sampleRate: cfg.sampleRate,
+      speed: cfg.speed,
+      threshold: 0.3,
+    });
+  }
+
+  test('clean traces (0 planted potholes) produce zero false positives', () => {
+    // Regression: drawing harmonic frequencies/phases per sample produced
+    // white-noise texture and 30+ false-positive detections on clean roads.
+    for (const roughness of [0.15, 0.4, 0.55, 0.75, 1.0]) {
+      for (const seed of [1, 42, 999, 1001, 12345]) {
+        const trace = generateSyntheticTrace({
+          duration: 30, sampleRate: 100, speed: 20, seed, roughness, potholes: [],
+        });
+        const filtered = highPassFilter(trace.accel, 100, 0.5);
+        const detected = detectPotholes(filtered, trace.distance, { threshold: 0.3, sampleRate: 100 });
+        assert.equal(detected.length, 0,
+          `roughness=${roughness} seed=${seed}: expected 0 detections, got ${detected.length}`);
+      }
+    }
+  });
+
+  test('road texture is smooth, not white noise (harmonics drawn once per trace)', () => {
+    // Regression guard for the white-noise bug. Lag-1 autocorrelation of the
+    // filtered clean trace: ~0.80 for smooth per-trace harmonics vs ~0.0 when
+    // frequencies/phases are (incorrectly) redrawn per sample.
+    const trace = generateSyntheticTrace({
+      duration: 10, sampleRate: 100, speed: 15, seed: 42, roughness: 0.75, potholes: [],
+    });
+    const filtered = highPassFilter(trace.accel, 100, 0.5);
+    const mean = filtered.reduce((a, b) => a + b, 0) / filtered.length;
+    let num = 0;
+    let den = 0;
+    for (let i = 0; i < filtered.length; i++) {
+      const d = filtered[i] - mean;
+      den += d * d;
+      if (i > 0) num += d * (filtered[i - 1] - mean);
+    }
+    const lag1 = num / den;
+    assert.ok(lag1 > 0.5, `texture is white noise (lag-1 autocorrelation ${lag1.toFixed(3)})`);
+  });
+
+  test('each preset detects roughly its planted pothole count', () => {
+    for (const preset of PRESET_LIST) {
+      const planted = preset.pavement.potholes.length;
+      const result = analyzePreset(preset);
+      // Small tolerance for cluster merging/splitting at trace edges
+      assert.ok(Math.abs(result.potholeCount - planted) <= 1,
+        `${preset.id}: planted ${planted}, detected ${result.potholeCount}`);
+    }
+  });
+
+  test('Interstate preset (0 planted potholes) detects 0 and reports Good', () => {
+    const result = analyzePreset(getPreset('interstate-steel-girder'));
+    assert.equal(result.potholeCount, 0);
+    assert.equal(result.condition, 'Good');
+  });
+
+  test('Urban Arterial preset reports Poor condition (severe deterioration)', () => {
+    // The guided demo describes this preset as "severe deterioration".
+    const result = analyzePreset(getPreset('urban-arterial-pothole'));
+    assert.equal(result.condition, 'Poor');
+    assert.ok(result.iri > 4.0, `IRI ${result.iri.toFixed(2)} should exceed 4.0 for Poor`);
+    assert.ok(result.potholeCount >= 7,
+      `expected roughly 8 detections, got ${result.potholeCount}`);
+  });
+
+  test('preset IRI values land in realistic m/km bands', () => {
+    // Well-maintained interstate ~1-2, deteriorated urban arterial ~5-8.
+    const interstate = analyzePreset(getPreset('interstate-steel-girder'));
+    const urban = analyzePreset(getPreset('urban-arterial-pothole'));
+    assert.ok(interstate.iri >= 0.5 && interstate.iri < 2.5,
+      `Interstate IRI ${interstate.iri.toFixed(2)} outside 0.5-2.5`);
+    assert.ok(urban.iri > 4.0 && urban.iri <= 20,
+      `Urban Arterial IRI ${urban.iri.toFixed(2)} outside 4-20`);
+    assert.ok(urban.iri > interstate.iri);
   });
 });

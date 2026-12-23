@@ -662,3 +662,65 @@ describe('Optimizer: Integration', () => {
     assert.equal(r1.risk.reduction, r2.risk.reduction);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Optimizer: Regression tests (asset naming and Pareto method)
+// ---------------------------------------------------------------------------
+
+describe('Optimizer: Asset naming regression', () => {
+  test('asset names match their type (no bridge labeled as road or vice versa)', () => {
+    // Regression: the old shared name pool labeled "Riverside Bridge" as a
+    // road and "Elm Street Corridor" as a bridge.
+    const structureWords = /bridge|overpass|span|crossing|viaduct/i;
+    for (let seed = 1; seed <= 10; seed++) {
+      const assets = generateSyntheticPortfolio(seed, 16);
+      for (const a of assets) {
+        if (a.type === 'bridge') {
+          assert.ok(structureWords.test(a.name),
+            `Bridge asset named "${a.name}" (seed ${seed})`);
+        } else {
+          assert.ok(!structureWords.test(a.name),
+            `Road asset named "${a.name}" (seed ${seed})`);
+        }
+      }
+    }
+  });
+
+  test('asset names are unique within a portfolio', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const assets = generateSyntheticPortfolio(seed, 16);
+      const names = assets.map((a) => a.name);
+      assert.equal(new Set(names).size, names.length,
+        `Duplicate asset names (seed ${seed}): ${names}`);
+    }
+  });
+});
+
+describe('Optimizer: Pareto frontier method regression', () => {
+  test('paretoFrontier respects the selected optimization method', () => {
+    // Regression: paretoFrontier previously ignored the method and always
+    // used the BCR greedy optimizer.
+    const assets = generateSyntheticPortfolio(42, 10);
+    const maxBudget = 20;
+    const steps = 5;
+
+    const knapsackFrontier = paretoFrontier(assets, maxBudget, steps, {}, 'knapsack');
+    const bcrFrontier = paretoFrontier(assets, maxBudget, steps, {}, 'bcr');
+
+    let sawDivergence = false;
+    for (let i = 0; i < steps; i++) {
+      const budget = ((i + 1) / steps) * maxBudget;
+      const directKnapsack = optimizePortfolio(assets, budget, { method: 'knapsack' });
+      const directBcr = optimizePortfolio(assets, budget, { method: 'bcr' });
+      // Each frontier point must match a direct call with the SAME method
+      approxEqual(knapsackFrontier[i].benefit, directKnapsack.totalBenefit, 1e-10);
+      approxEqual(bcrFrontier[i].benefit, directBcr.totalBenefit, 1e-10);
+      if (Math.abs(directKnapsack.totalBenefit - directBcr.totalBenefit) > 1e-9) {
+        sawDivergence = true;
+      }
+    }
+    // For this portfolio the two methods genuinely diverge (at budget 16),
+    // so a method-ignoring frontier would fail the assertions above.
+    assert.ok(sawDivergence, 'test portfolio should exhibit method divergence');
+  });
+});

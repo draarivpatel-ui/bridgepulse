@@ -51,22 +51,37 @@ export function generateSyntheticTrace(options = {}) {
     width: p.width,
   }));
 
+  // Draw road-texture harmonic frequencies and phases ONCE per trace.
+  // Drawing them per-sample would produce white noise instead of smooth road texture.
+  // Amplitudes are kept well below the default 0.3g detection threshold (worst-case
+  // in-phase sum is ~0.18g at roughness 1.0) so texture never triggers false positives.
+  const harmonics = [];
+  for (let k = 1; k <= 5; k++) {
+    harmonics.push({
+      freq: k * 2.5 + rand() * 2,
+      phase: rand() * 2 * Math.PI,
+      amp: (roughness * 0.08) / k,
+    });
+  }
+  // Precompute per-sample small random component (seeded, deterministic)
+  const microNoise = [];
+  for (let i = 0; i < numSamples; i++) {
+    microNoise.push((rand() - 0.5) * roughness * 0.1);
+  }
+
   for (let i = 0; i < numSamples; i++) {
     const t = i * dt;
     const dist = speed * t;
 
-    // Base roughness: filtered noise (simulates road texture)
-    // Use sum of sinusoids with random phases for deterministic "noise"
+    // Base roughness: sum of sinusoids with fixed per-trace frequencies/phases
+    // produces smooth road texture rather than white noise
     let baseNoise = 0;
-    for (let k = 1; k <= 5; k++) {
-      const freq = k * 2.5 + rand() * 2;
-      const phase = rand() * 2 * Math.PI;
-      const amp = roughness * 0.3 / k;
-      baseNoise += amp * Math.sin(2 * Math.PI * freq * t + phase);
+    for (const h of harmonics) {
+      baseNoise += h.amp * Math.sin(2 * Math.PI * h.freq * t + h.phase);
     }
 
-    // Small random component
-    baseNoise += (rand() - 0.5) * roughness * 0.2;
+    // Small random component (precomputed)
+    baseNoise += microNoise[i];
 
     // Pothole impacts: sharp negative spike followed by damped oscillation
     let potholeEffect = 0;
@@ -313,7 +328,12 @@ export function classifySeverity(peakG) {
  * IRI ≈ k * RMS_accel * speed_factor
  *
  * Reference: IRI is typically 1-10 m/km for paved roads.
- * Rough correlation: RMS of vertical acceleration ~ 0.1-0.5g for IRI 2-8 m/km
+ * This is a simplified empirical estimator; real IRI requires quarter-car
+ * simulation (see computeIRIFromProfile). The constant k = 80 is calibrated
+ * so the synthetic preset scenarios land in realistic IRI bands:
+ * well-maintained interstate ~1-2 m/km (Good), deteriorated urban
+ * arterial ~5-8 m/km (Poor). The speed factor accounts for the fact
+ * that faster speeds excite more roughness in the RMS measurement.
  *
  * @param {number[]} filteredAccel - high-pass filtered acceleration (g)
  * @param {number} speed - vehicle speed (m/s)
@@ -323,12 +343,10 @@ export function classifySeverity(peakG) {
 export function estimateIRI(filteredAccel, speed, sampleRate = 100) {
   const rmsAccel = rms(filteredAccel);
 
-  // Empirical calibration: 
-  // IRI (m/km) ≈ 8.0 * RMS(g) * (speed / 15)^0.5
-  // This is a simplified estimator; real IRI requires quarter-car simulation.
-  // The speed factor accounts for the fact that faster speeds excite more roughness.
+  // Empirical calibration (see note above):
+  // IRI (m/km) ≈ 80 * RMS(g) * (speed / 15)^0.5
   const speedFactor = Math.sqrt(speed / 15);
-  const iri = 8.0 * rmsAccel * speedFactor;
+  const iri = 80.0 * rmsAccel * speedFactor;
 
   // Clamp to reasonable range
   return Math.max(0.5, Math.min(20, iri));

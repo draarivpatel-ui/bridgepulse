@@ -134,6 +134,7 @@
         <div class="export-row">
           <button id="beam-export-csv" class="btn btn-small">Export CSV</button>
           <button id="beam-export-json" class="btn btn-small">Export JSON</button>
+          <button id="beam-to-fatigue" class="btn btn-small" title="Send the beam max stress to the Fatigue tab as a stress range estimate">Send Max Stress to Fatigue Tab</button>
         </div>
       </section>
 
@@ -165,6 +166,10 @@
             <div class="form-group">
               <label for="fatigue-growth">Annual Traffic Growth (%)</label>
               <input type="number" id="fatigue-growth" value="2" min="0" max="20" step="0.5">
+            </div>
+            <div class="form-group">
+              <label for="fatigue-stress">Stress Range Override (MPa, 0 = synthetic spectrum)</label>
+              <input type="number" id="fatigue-stress" value="0" min="0" max="500" step="1">
             </div>
             <button id="fatigue-solve" class="btn btn-primary btn-block">Analyze Fatigue</button>
           </div>
@@ -325,6 +330,26 @@
         </div>
       </section>
     </main>
+
+    <!-- Sustainability -->
+    <section class="chart-card" id="sustainability-section">
+      <h3>Sustainability &amp; Asset Life Extension</h3>
+      <p>
+        Preventive maintenance and early intervention extend the service life of bridges and
+        pavements, deferring or avoiding premature demolition and replacement. BridgePulse supports
+        this goal with engineering evidence: fatigue damage accumulation shows when steel details
+        approach critical damage so repairs can be scheduled before failure; early pothole detection
+        catches deterioration when localized repair is far cheaper than full reconstruction; and the
+        budget optimizer directs limited funds toward the assets where intervention extends life the
+        most. Every year of service life extended avoids the material, energy, and waste impacts of
+        early replacement.
+      </p>
+      <p>
+        BridgePulse deliberately does not estimate CO2 or embodied-carbon figures. It provides the
+        remaining-life, condition, and risk inputs that asset managers need to make those
+        sustainability trade-offs themselves.
+      </p>
+    </section>
 
     <!-- Footer -->
     <footer class="app-footer">

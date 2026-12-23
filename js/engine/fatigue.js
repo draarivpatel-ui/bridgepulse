@@ -8,42 +8,44 @@
 // ---------------------------------------------------------------------------
 // AASHTO S-N Curve Parameters (Basquin: N = A / (Delta_sigma)^m)
 // Delta_sigma in MPa, N = cycles to failure
-// Source: AASHTO LRFD Bridge Design Specifications, Table 6.6.1.2.5-3
+// Source: AASHTO LRFD Bridge Design Specifications,
+//   Table 6.6.1.2.5-1 (detail categories) and Table 6.6.1.2.3-1 (fatigue limits)
+// A constants in MPa^3 (SI units), m = 3.0 for all categories
 // ---------------------------------------------------------------------------
 
 export const AASHTO_CATEGORIES = {
   A: {
     name: 'Category A',
     description: 'Plain member, base metal with rolled or cleaned surfaces',
-    A: 2.504e16, // MPa^m
+    A: 8.20e12, // MPa^3 (820e10)
     m: 3.0,
     threshold: 165, // MPa, constant-amplitude fatigue limit
   },
   B: {
     name: 'Category B',
     description: 'Gross section, continuous welds, anchor bolts',
-    A: 1.044e14,
+    A: 3.93e12, // MPa^3 (393e10)
     m: 3.0,
     threshold: 110,
   },
   C: {
     name: 'Category C',
     description: 'Stiffeners, shear connectors, fillet welds',
-    A: 4.416e13,
+    A: 1.44e12, // MPa^3 (144e10)
     m: 3.0,
     threshold: 69,
   },
   D: {
     name: 'Category D',
     description: 'Non-load-carrying attachments, transverse stiffeners',
-    A: 1.452e13,
+    A: 7.20e11, // MPa^3 (72e10)
     m: 3.0,
     threshold: 48,
   },
   E: {
     name: 'Category E',
     description: 'Load-carrying welds, cover plates, severe details',
-    A: 5.595e12,
+    A: 3.60e11, // MPa^3 (36e10)
     m: 3.0,
     threshold: 31,
   },

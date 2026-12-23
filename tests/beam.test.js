@@ -178,7 +178,9 @@ describe('Beam: Simply Supported with UDL only', () => {
     assert.ok(result.f1 !== null);
     assert.ok(result.f1 > 0);
     // Verify formula: f1 = (pi / (2*L^2)) * sqrt(E*I/mBar)
-    const expected = (Math.PI / (2 * config.L * config.L)) * Math.sqrt((config.E * config.I) / config.mBar);
+    // E is provided in kN/m^2 and converted to N/m^2 (Pa) internally (x1000)
+    // so units are consistent with mBar in kg/m.
+    const expected = (Math.PI / (2 * config.L * config.L)) * Math.sqrt((config.E * 1000 * config.I) / config.mBar);
     approxEqual(result.f1, expected, 1e-10);
   });
 
@@ -587,12 +589,34 @@ describe('Beam: AASHTO L/800 deflection check', () => {
     assert.ok(result.deflectionRatio > 1);
   });
 
-  test('deflectionRatio is maxDeflection / (L/800)', () => {
+  test('deflectionRatio is liveLoadMaxDeflection / (L/800)', () => {
     const result = solveBeam({
       supportType: 'simply-supported', L: 15, w: 30,
+      pointLoads: [{ P: 100, a: 7.5 }], E: 200e6, I: 0.01, c: 0.3, samples: 50,
+    });
+    approxEqual(result.deflectionRatio, result.liveLoadMaxDeflection / (15 / 800), 1e-10);
+  });
+
+  test('dead load alone does not fail the AASHTO L/800 live-load check', () => {
+    // Heavy dead load with no live (point) loads: total deflection exceeds
+    // L/800, but the AASHTO LRFD deflection criterion applies to live load only.
+    const result = solveBeam({
+      supportType: 'simply-supported', L: 15, w: 500,
       pointLoads: [], E: 200e6, I: 0.01, c: 0.3, samples: 50,
     });
-    approxEqual(result.deflectionRatio, result.maxDeflection / (15 / 800), 1e-10);
+    assert.ok(result.maxDeflection > result.deflectionLimit, 'total deflection exceeds L/800');
+    assert.equal(result.liveLoadMaxDeflection, 0);
+    assert.ok(result.deflectionPass);
+    assert.equal(result.deflectionRatio, 0);
+  });
+
+  test('excessive live load fails the AASHTO L/800 check', () => {
+    const result = solveBeam({
+      supportType: 'simply-supported', L: 30, w: 0,
+      pointLoads: [{ P: 2000, a: 15 }], E: 200e6, I: 0.001, c: 0.5, samples: 50,
+    });
+    assert.ok(!result.deflectionPass);
+    assert.ok(result.deflectionRatio > 1);
   });
 });
 
@@ -630,6 +654,26 @@ describe('Beam: Natural frequency', () => {
     const r2 = solveBeam({ ...base, mBar: 4000 });
     // f1 ~ 1/sqrt(mBar), so 4x mBar should halve f1
     approxEqual(r2.f1 / r1.f1, 0.5, 1e-6);
+  });
+
+  test('hand-worked regression: default Interstate preset yields ~1.81 Hz', () => {
+    // Interstate Steel Girder preset beam: L=35 m, E=200e6 kN/m^2, I=0.085 m^4, mBar=8500 kg/m
+    // Hand calculation:
+    //   E = 200e6 kN/m^2 = 2e11 N/m^2 (Pa) after the kN -> N conversion
+    //   E*I/mBar = 2e11 * 0.085 / 8500 = 2e6
+    //   sqrt(E*I/mBar) = 1414.2136
+    //   f1 = (pi / (2 * 35^2)) * 1414.2136 = (pi / 2450) * 1414.2136 = 1.8134 Hz
+    // Regression guard: without the kN->N conversion f1 comes out ~32x too low (0.057 Hz).
+    const result = solveBeam({
+      supportType: 'simply-supported', L: 35, w: 45,
+      pointLoads: [
+        { P: 120, a: 12 }, { P: 120, a: 16 }, { P: 120, a: 24 }, { P: 120, a: 28 },
+      ],
+      E: 200e6, I: 0.085, c: 0.75, mBar: 8500, samples: 50,
+    });
+    approxEqual(result.f1, 1.8134, 1e-3);
+    assert.ok(result.f1 > 1.7 && result.f1 < 1.9,
+      `f1 ${result.f1} Hz outside expected 1.7-1.9 Hz band for the default bridge`);
   });
 });
 

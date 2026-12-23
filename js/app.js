@@ -189,6 +189,7 @@ function loadPreset(id) {
   $('#fatigue-adtt').value = preset.fatigue.adtt;
   $('#fatigue-damage').value = preset.fatigue.currentDamage;
   $('#fatigue-growth').value = preset.fatigue.annualGrowthRate * 100;
+  $('#fatigue-stress').value = 0;
 
   // Pavement config
   $('#pave-duration').value = preset.pavement.duration;
@@ -252,6 +253,15 @@ function initBeamTab() {
     if (!state.beamResult) return;
     downloadFile(toJSON(state.beamResult), 'bridgepulse-beam.json', 'application/json');
   });
+  $('#beam-to-fatigue').addEventListener('click', () => {
+    // Connect the tabs: send the beam max flexural stress (converted from
+    // kN/m^2 to MPa) to the Fatigue tab as a stress range estimate.
+    if (state.beamResult) {
+      $('#fatigue-stress').value = (state.beamResult.maxStress / 1000).toFixed(1);
+    }
+    switchTab('fatigue');
+    solveFatigueTab();
+  });
 }
 
 function solveBeamTab() {
@@ -287,13 +297,13 @@ function renderBeamResults() {
     { label: 'Max Stress', value: (r.maxStress / 1000).toFixed(2), unit: 'MPa' },
     { label: 'Max Deflection', value: (r.maxDeflection * 1000).toFixed(2), unit: 'mm' },
     {
-      label: 'L/800 Limit',
+      label: 'AASHTO L/800 (Live Load) Limit',
       value: (r.deflectionLimit * 1000).toFixed(2),
       unit: 'mm',
       cls: r.deflectionPass ? 'result-pass' : 'result-fail',
     },
     {
-      label: 'Deflection Check',
+      label: 'AASHTO L/800 (Live Load)',
       value: r.deflectionPass ? 'PASS' : 'FAIL',
       unit: `${(r.deflectionRatio * 100).toFixed(0)}% of limit`,
       cls: r.deflectionPass ? 'result-pass' : 'result-fail',
@@ -364,10 +374,15 @@ function solveFatigueTab() {
   const adtt = parseFloat($('#fatigue-adtt').value);
   const currentDamage = parseFloat($('#fatigue-damage').value);
   const growthRate = parseFloat($('#fatigue-growth').value) / 100;
+  const stressOverride = parseFloat($('#fatigue-stress').value) || 0;
 
   try {
-    // Generate deterministic spectrum
-    const spectrum = syntheticTrafficSpectrum(adtt, category, 42, 365);
+    // Generate deterministic spectrum. A positive stress range override
+    // (e.g. sent from the Beam tab) replaces the synthetic spectrum with a
+    // constant-amplitude spectrum at that stress range.
+    const spectrum = stressOverride > 0
+      ? [{ n: Math.round(adtt * 365), deltaSigma: stressOverride }]
+      : syntheticTrafficSpectrum(adtt, category, 42, 365);
     state.fatigueSpectrum = spectrum;
 
     // Miner's damage
@@ -387,6 +402,7 @@ function solveFatigueTab() {
       adtt,
       currentDamage,
       growthRate,
+      stressOverride,
       spectrum,
       damage,
       life,
@@ -409,10 +425,20 @@ function renderFatigueResults() {
   const cat = AASHTO_CATEGORIES[r.category];
   const yearsRemaining = r.life.yearsRemaining;
 
+  // Total cumulative damage includes prior damage plus newly accumulated damage.
+  // Status must reflect total damage, not just the current-year spectrum.
+  const totalDamage = r.currentDamage + r.damage.D;
+  const isFailed = totalDamage >= 1.0 || r.life.failed;
+  const isCritical = totalDamage >= 0.75 || (yearsRemaining !== Infinity && yearsRemaining <= 2);
+  const statusText = isFailed ? 'EXHAUSTED' : isCritical ? 'CRITICAL' : totalDamage > 0.5 ? 'ELEVATED' : 'SAFE';
+  const statusCls = isFailed ? 'result-fail' : isCritical ? 'result-fail' : totalDamage > 0.5 ? 'result-warn' : 'result-pass';
+
   const items = [
     { label: 'Detail Category', value: r.category, unit: cat.name },
     { label: 'Fatigue Threshold', value: cat.threshold.toFixed(0), unit: 'MPa' },
-    { label: "Miner's Damage D", value: r.damage.D.toExponential(3), unit: '', cls: r.damage.D >= 1 ? 'result-fail' : r.damage.D > 0.5 ? 'result-warn' : 'result-pass' },
+    { label: 'Prior Damage D0', value: r.currentDamage.toFixed(4), unit: '', cls: r.currentDamage >= 1 ? 'result-fail' : r.currentDamage > 0.5 ? 'result-warn' : 'result-pass' },
+    { label: "Miner's Damage D (annual)", value: r.damage.D.toExponential(3), unit: '', cls: r.damage.D >= 1 ? 'result-fail' : r.damage.D > 0.5 ? 'result-warn' : 'result-pass' },
+    { label: 'Total Cumulative Damage', value: totalDamage.toExponential(3), unit: '', cls: totalDamage >= 1 ? 'result-fail' : totalDamage > 0.5 ? 'result-warn' : 'result-pass' },
     { label: 'Annual Damage', value: r.life.annualDamage.toExponential(3), unit: '/year' },
     {
       label: 'Remaining Life',
@@ -420,10 +446,18 @@ function renderFatigueResults() {
       unit: yearsRemaining === Infinity ? 'below threshold' : 'years',
       cls: yearsRemaining === Infinity ? 'result-pass' : yearsRemaining > 20 ? 'result-pass' : yearsRemaining > 5 ? 'result-warn' : 'result-fail',
     },
-    { label: 'Status', value: r.damage.failed ? 'FAILED' : 'SAFE', unit: '', cls: r.damage.failed ? 'result-fail' : 'result-pass' },
+    { label: 'Status', value: statusText, unit: '', cls: statusCls },
     { label: 'ADTT', value: r.adtt.toLocaleString(), unit: 'trucks/day' },
     { label: 'Growth Rate', value: (r.growthRate * 100).toFixed(1), unit: '%/year' },
   ];
+
+  if (r.stressOverride > 0) {
+    items.splice(2, 0, {
+      label: 'Stress Range (override)',
+      value: r.stressOverride.toFixed(1),
+      unit: 'MPa, constant amplitude',
+    });
+  }
 
   for (const item of items) {
     const div = h('div', { className: 'result-item' });
@@ -668,8 +702,8 @@ function solveOptimizerTab() {
     const result = optimizePortfolio(assets, budget, { method });
     state.optimizerResult = result;
 
-    // Compute Pareto frontier
-    const pareto = paretoFrontier(assets, budget * 2, 20);
+    // Compute Pareto frontier using the same method
+    const pareto = paretoFrontier(assets, budget * 2, 20, {}, method);
 
     // Risk reduction
     const selectedIds = result.selected.map((a) => a.id);
@@ -768,13 +802,18 @@ function renderAssetTable() {
 
 function printReport() {
   const preset = findPreset(state.activePreset);
+  const totalDamage = state.fatigueResult
+    ? state.fatigueResult.currentDamage + state.fatigueResult.damage.D
+    : 0;
   const reportHtml = generateInspectionReport({
     preset,
     beamResult: state.beamResult,
     fatigueResult: state.fatigueResult ? {
       category: state.fatigueResult.category,
-      D: state.fatigueResult.damage.D,
-      failed: state.fatigueResult.damage.failed,
+      D: totalDamage,
+      annualD: state.fatigueResult.damage.D,
+      currentDamage: state.fatigueResult.currentDamage,
+      failed: totalDamage >= 1.0 || state.fatigueResult.life.failed,
       yearsRemaining: state.fatigueResult.life.yearsRemaining,
     } : null,
     pavementResult: state.pavementResult,

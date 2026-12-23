@@ -26,7 +26,7 @@ Existing solutions require expensive software licenses, cloud connectivity, or s
 BridgePulse is a zero-dependency, offline-first web application that runs entirely in the browser. It provides four integrated diagnostic modules:
 
 ### Module 1: Beam & Deflection Analysis
-Euler-Bernoulli beam solver computing exact closed-form shear, moment, stress, and deflection for simply-supported and cantilevered spans under uniform and point loads. Includes AASHTO L/800 deflection verification and natural frequency calculation.
+Euler-Bernoulli beam solver computing exact closed-form shear, moment, stress, and deflection for simply-supported and cantilevered spans under uniform and point loads. Includes AASHTO L/800 deflection verification on live load only (per AASHTO LRFD practice) and natural frequency calculation with consistent SI units.
 
 ### Module 2: Fatigue Life Prediction
 Basquin S-N curve analysis with AASHTO detail categories A through E. Palmgren-Miner cumulative damage model with remaining service life estimation and ADTT growth sensitivity analysis.
@@ -45,7 +45,7 @@ Multi-asset maintenance prioritization using benefit-cost ratio (BCR) greedy alg
 
 3. **Offline-first**: Works without internet connection. All computation happens locally in the browser. No data leaves the machine.
 
-4. **Engineering rigor**: All formulas from published standards (AASHTO LRFD, Euler-Bernoulli beam theory, Basquin's law, Palmgren-Miner rule). 363 deterministic unit tests verify correctness.
+4. **Engineering rigor**: All structural and fatigue formulas from published standards (AASHTO LRFD, Euler-Bernoulli beam theory, Basquin's law, Palmgren-Miner rule), using exact published AASHTO LRFD SI constants. 381 deterministic unit tests verify correctness.
 
 5. **Accessible**: Runs on any device with a modern browser. No installation, no accounts, no subscriptions.
 
@@ -54,8 +54,8 @@ Multi-asset maintenance prioritization using benefit-cost ratio (BCR) greedy alg
 ```
 Frontend:  HTML5 + CSS3 + ES Modules + SVG (zero frameworks)
 Engine:    Pure JavaScript modules (beam, fatigue, pavement, optimizer)
-Tests:     Node.js built-in test runner (node --test), 363 tests
-Build:     None required. Open index.html directly.
+Tests:     Node.js built-in test runner (node --test), 381 tests
+Build:     None required. Serve the folder over HTTP (python3 -m http.server or npx serve); ES modules do not load via file://
 ```
 
 ### File Structure
@@ -69,7 +69,7 @@ js/engine/pavement.js   Signal processing + pothole detection + IRI
 js/engine/optimizer.js  BCR greedy + knapsack DP
 js/engine/presets.js    Four realistic scenarios
 js/engine/export.js     CSV/JSON export + printable report
-tests/                  363 deterministic unit tests
+tests/                  381 deterministic unit tests
 scripts/check.js        Automated verification (syntax, URLs, paths)
 ```
 
@@ -79,18 +79,18 @@ scripts/check.js        Automated verification (syntax, URLs, paths)
 - Bending moment (simply-supported, center load): M = PL/4 + wL^2/8
 - Deflection (simply-supported, center load): delta = PL^3/(48EI) + 5wL^4/(384EI)
 - Flexural stress: sigma = M*c/I
-- Natural frequency: f1 = (pi/(2*L^2)) * sqrt(EI/m_bar)
-- AASHTO deflection limit: delta_max <= L/800
+- Natural frequency: f1 = (pi/(2*L^2)) * sqrt(EI/m_bar), with E in N/m^2 (the solver converts the kN/m^2 input by multiplying by 1000)
+- AASHTO deflection limit: delta_live <= L/800 (live load only)
 
 ### Fatigue Analysis
 - Basquin S-N law: N = A/(Delta_sigma)^m (m=3.0 for AASHTO)
 - Miner cumulative damage: D = sum(n_i/N_i)
-- Failure criterion: D >= 1.0
-- AASHTO categories: A (threshold 165 MPa) through E (threshold 31 MPa)
+- Failure criterion: D >= 1.0, evaluated on total cumulative damage including prior damage D0
+- AASHTO LRFD SI constants (Table 6.6.1.2.5-1): A = 8.20e12 (Cat A) down to 3.60e11 (Cat E) MPa^3; thresholds 165 MPa (Cat A) down to 31 MPa (Cat E)
 
 ### Pavement Analysis
 - High-pass filter: y[i] = alpha*(y[i-1] + x[i] - x[i-1])
-- IRI estimate: IRI = 8.0 * RMS(g) * sqrt(speed/15)
+- IRI estimate: IRI = 80.0 * RMS(g) * sqrt(speed/15), a simplified empirical calibration (disclosed as such; a quarter-car simulator is also implemented)
 - Pothole severity: Low (<0.5g), Moderate (0.5-1.0g), Severe (>=1.0g)
 
 ### Portfolio Optimization
@@ -99,7 +99,7 @@ scripts/check.js        Automated verification (syntax, URLs, paths)
 
 ## Testing & Verification
 
-- **363 deterministic unit tests** passing (0 failures)
+- **381 deterministic unit tests** passing (0 failures)
 - **35 automated checks** passing via `npm run check`
 - Test coverage includes:
   - Exact closed-form beam formula verification
@@ -128,21 +128,26 @@ scripts/check.js        Automated verification (syntax, URLs, paths)
 - Export to standard bridge management system formats (AASHTOware BrM)
 - Machine learning-based deterioration forecasting (trained locally)
 
+## Sustainability & Asset Life Extension
+
+Preventive maintenance and early intervention extend bridge and pavement service life, deferring or avoiding premature demolition and replacement. BridgePulse contributes engineering evidence for this: fatigue damage tracking shows when details approach critical damage so repairs can be scheduled proactively; early pothole detection catches deterioration when localized repair is far cheaper than reconstruction; and the budget optimizer targets funds where intervention extends life the most. Every year of extended service life avoids the material, energy, and waste impacts of early replacement. BridgePulse deliberately does not publish CO2 or embodied-carbon estimates; it supplies the remaining-life, condition, and risk inputs for those decisions.
+
 ## AI-Assisted Development Disclosure
 
-This project was developed with AI-assisted development tools. The AI assistant contributed to:
+This project was developed solo by draarivpatel-ui with AI-assisted development tools. The AI assistant contributed to:
 
 - Implementation of engineering formulas from published standards and textbooks
 - Writing deterministic unit tests
 - Creating the user interface and data visualizations
 - Writing technical documentation
 
-All engineering calculations use established, published formulas from civil engineering standards (AASHTO LRFD Bridge Design Specifications, Euler-Bernoulli beam theory, Basquin's fatigue law, Palmgren-Miner damage rule). No engineering equations were invented or approximated by the AI. All code and calculations were reviewed and verified by the human developer. The 363-test suite provides automated verification of computational correctness.
+All structural and fatigue calculations use established, published formulas from civil engineering standards (AASHTO LRFD Bridge Design Specifications, Euler-Bernoulli beam theory, Basquin's fatigue law, Palmgren-Miner damage rule) with exact published AASHTO LRFD SI constants. One estimator is intentionally simplified and disclosed as such: the accelerometer-based IRI estimate is an empirical calibration rather than a full quarter-car simulation (a quarter-car estimator is also implemented). Computational correctness is verified by the automated 381-test suite and the `npm run check` verification script.
 
 ## Links
 
 - Hackathon: https://smart-infrastructure.devpost.com/
-- Repository: (local repository, not yet published)
+- Live app: https://aariv.xyz/bridgepulse/
+- Repository: https://github.com/draarivpatel-ui/bridgepulse
 
 ## Team
 

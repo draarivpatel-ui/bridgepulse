@@ -19,14 +19,14 @@ All computations run entirely in the browser with zero external dependencies. No
 - Euler-Bernoulli beam solver for simply-supported and cantilevered spans
 - Exact closed-form shear V(x), bending moment M(x), flexural stress sigma(x) = M*c/I, and deflection delta(x)
 - Uniform dead load plus multiple moving point (axle) loads
-- AASHTO L/800 deflection limit check
-- Fundamental natural frequency: f1 = (pi / (2*L^2)) * sqrt(E*I/m_bar)
+- AASHTO L/800 deflection limit check on live load (point loads) only, per AASHTO LRFD practice
+- Fundamental natural frequency: f1 = (pi / (2*L^2)) * sqrt(E*I/m_bar), with E converted from kN/m^2 to N/m^2 for unit consistency with mass in kg/m
 - Interactive SVG diagrams for shear, moment, deflection, and stress
 
 ### 2. Fatigue Life Prediction
 - Basquin S-N law: N = A / (Delta_sigma)^m
-- AASHTO steel bridge detail categories A through E with calibrated parameters
-- Palmgren-Miner cumulative damage: D = sum(n_i / N_i)
+- AASHTO steel bridge detail categories A through E with published LRFD SI constants (Table 6.6.1.2.5-1)
+- Palmgren-Miner cumulative damage: D = sum(n_i / N_i), with status based on total cumulative damage including prior damage D0
 - Remaining service life estimation with annual ADTT traffic growth sensitivity
 - Log-log S-N curve visualization with threshold markers
 - Deterministic synthetic traffic spectrum generation
@@ -99,8 +99,8 @@ Simply-supported beam with UDL `w` and point loads `P_i` at `a_i`:
 - Deflection (Macaulay): `EI * y(x) = R_A*x^3/6 - w*x^4/24 - sum(P_i * <x-a_i>^3/6) + C1*x`
 - Midspan moment (center load): `M_mid = P*L/4 + w*L^2/8`
 - Midspan deflection: `delta_mid = P*L^3/(48*EI) + 5*w*L^4/(384*EI)`
-- Deflection limit: `delta_max <= L/800` (AASHTO)
-- Natural frequency: `f1 = (pi / (2*L^2)) * sqrt(E*I / m_bar)`
+- Deflection limit: `delta_live <= L/800` (AASHTO LRFD, applied to live load only)
+- Natural frequency: `f1 = (pi / (2*L^2)) * sqrt(E*I / m_bar)` with E in N/m^2 (Pa); the solver converts the user-provided kN/m^2 value by multiplying by 1000
 
 Cantilever beam (fixed at x=0):
 
@@ -116,12 +116,12 @@ Cantilever beam (fixed at x=0):
 - Miner damage: `D = sum(n_i / N_i)`
 - Failure criterion: `D >= 1.0`
 - Remaining life with growth: `D(t) = D_0 + sum(D_annual * (1+g)^t)`
-- AASHTO categories (A, m=3.0, threshold in MPa):
-  - A: A=2.504e16, threshold=165
-  - B: A=1.044e14, threshold=110
-  - C: A=4.416e13, threshold=69
-  - D: A=1.452e13, threshold=48
-  - E: A=5.595e12, threshold=31
+- AASHTO LRFD SI constants (Table 6.6.1.2.5-1, A in MPa^3, m=3.0, threshold in MPa per Table 6.6.1.2.3-1):
+  - A: A=8.20e12, threshold=165
+  - B: A=3.93e12, threshold=110
+  - C: A=1.44e12, threshold=69
+  - D: A=7.20e11, threshold=48
+  - E: A=3.60e11, threshold=31
 
 ### Pavement (IRI + Pothole Detection)
 
@@ -129,7 +129,7 @@ Cantilever beam (fixed at x=0):
 - RMS roughness: `RMS = sqrt(sum(x_i^2) / N)`
 - Pothole detection: `|a_filtered| >= threshold` with clustering by `minClusterDist`
 - Severity: Low (< 0.5g), Moderate (0.5-1.0g), Severe (>= 1.0g)
-- IRI estimate: `IRI = 8.0 * RMS(g) * sqrt(speed/15)` clamped to [0.5, 20] m/km
+- IRI estimate: `IRI = 80.0 * RMS(g) * sqrt(speed/15)` clamped to [0.5, 20] m/km. This is a simplified empirical estimator calibrated so the preset scenarios land in realistic IRI bands; real IRI measurement requires quarter-car simulation (also implemented as `computeIRIFromProfile`)
 - Quarter-car IRI: simulates spring-damper system over road profile
 
 ### Optimizer (BCR + Knapsack)
@@ -141,12 +141,19 @@ Cantilever beam (fixed at x=0):
 
 ## Installation & Usage
 
-No installation required. Open `index.html` in any modern web browser.
+No build step is required, but the app uses ES modules, so it must be served over HTTP (opening `index.html` via `file://` will not work in most browsers). From the project folder:
+
+```bash
+python3 -m http.server 8000
+# or: npx serve
+```
+
+Then open `http://localhost:8000` in any modern browser. A hosted copy is also available at https://aariv.xyz/bridgepulse/.
 
 For development and testing:
 
 ```bash
-# Run 363 deterministic unit tests
+# Run 381 deterministic unit tests
 npm test
 
 # Run verification checks (syntax, URLs, paths, dashes)
@@ -157,7 +164,7 @@ Requires Node.js >= 18.0.0 for testing only. The application itself runs entirel
 
 ## Testing
 
-- **363 deterministic unit tests** via `node --test` (Node.js built-in test runner)
+- **381 deterministic unit tests** via `node --test` (Node.js built-in test runner)
 - Zero `Math.random()` anywhere in engine or application code
 - Seeded PRNG (mulberry32) for all synthetic data generation
 - Tests cover:
@@ -177,7 +184,7 @@ Requires Node.js >= 18.0.0 for testing only. The application itself runs entirel
 2. Zero external runtime URLs (no CDNs, no Google Fonts, no external fetch)
 3. Zero `Math.random()` in engine and application code
 4. `.nojekyll` file exists and is 0 bytes
-5. Zero `/Users/` paths in tracked files
+5. Zero user home directory paths in tracked files
 6. Zero em dashes or en dashes in README.md and DEVPOST_SUBMISSION_PACK.md
 7. AI-assisted development disclosure present in documentation
 8. All required files exist
@@ -198,20 +205,35 @@ All computations are fully deterministic:
 - Safari 14+
 - Any browser with ES modules and SVG support
 
+## Sustainability & Asset Life Extension
+
+Preventive maintenance and early intervention extend the service life of bridges and pavements, deferring or avoiding premature demolition and replacement. BridgePulse supports this with engineering evidence rather than unverified environmental claims:
+
+- Fatigue damage accumulation shows when steel details approach critical damage, so repairs can be scheduled before failure rather than after
+- Early pothole detection catches deterioration when localized repair is far cheaper than full reconstruction
+- The budget optimizer directs limited funds toward the assets where intervention extends service life the most
+
+Every year of service life extended avoids the material, energy, and waste impacts of early replacement. BridgePulse deliberately does not estimate CO2 or embodied-carbon figures; it provides the remaining-life, condition, and risk inputs that asset managers need to make those trade-offs.
+
 ## AI-Assisted Development Disclosure
 
-This project was developed with AI-assisted development tools. The AI assistant helped with:
+This project was developed solo by draarivpatel-ui with AI-assisted development tools. The AI assistant helped with:
 
 - Implementing engineering formulas from published standards (AASHTO LRFD, Euler-Bernoulli beam theory, Basquin's law, Palmgren-Miner rule)
 - Writing deterministic test cases
 - Creating the user interface and SVG chart rendering
 - Writing documentation
 
-All engineering calculations use established, published formulas from civil engineering standards and textbooks. The AI assistant did not invent or approximate any engineering equations. All code was reviewed and verified by the human developer.
+All structural and fatigue calculations use established, published formulas from civil engineering standards, with exact published AASHTO LRFD SI constants. One estimator is intentionally simplified and is disclosed as such: the accelerometer-based IRI estimate is an empirical calibration, not a quarter-car simulation (a quarter-car estimator is also implemented separately). Correctness is verified by the automated test suite (381 deterministic tests plus `npm run check`), not by manual review claims.
 
 ## License
 
 MIT License. See LICENSE file for details.
+
+## Links
+
+- Live app: https://aariv.xyz/bridgepulse/
+- Repository: https://github.com/draarivpatel-ui/bridgepulse
 
 ## Hackathon
 

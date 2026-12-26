@@ -34,6 +34,7 @@ import {
   riskReduction,
 } from './engine/optimizer.js';
 import { PRESETS, PRESET_LIST } from './engine/presets.js';
+import { computeVerdict } from './takeaway.js';
 import {
   beamToCSV,
   fatigueToCSV,
@@ -144,6 +145,31 @@ function switchTab(tab) {
   state.activeTab = tab;
   $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
+  renderVerdictBanner();
+}
+
+// ---------------------------------------------------------------------------
+// Live Verdict Banner
+// ---------------------------------------------------------------------------
+
+function renderVerdictBanner() {
+  const banner = $('#verdict-banner');
+  if (!banner) return;
+  const verdict = computeVerdict(state.activeTab, {
+    beamResult: state.beamResult,
+    fatigueResult: state.fatigueResult,
+    pavementResult: state.pavementResult,
+    optimizerResult: state.optimizerResult,
+  });
+
+  banner.classList.remove('verdict-pass', 'verdict-caution', 'verdict-fail');
+  banner.classList.add(`verdict-${verdict.status}`);
+
+  const badge = $('#verdict-badge');
+  badge.textContent = verdict.status === 'pass' ? 'PASS' : verdict.status === 'caution' ? 'CAUTION' : 'FAIL';
+
+  $('#verdict-headline').textContent = verdict.headline;
+  $('#verdict-detail').textContent = verdict.detail;
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +317,7 @@ function solveBeamTab() {
     state.beamResult = solveBeam(config);
     renderBeamResults();
     renderBeamCharts();
+    renderVerdictBanner();
   } catch (err) {
     showError('beam-results', err.message);
   }
@@ -431,6 +458,7 @@ function solveFatigueTab() {
 
     renderFatigueResults();
     renderFatigueCharts();
+    renderVerdictBanner();
   } catch (err) {
     showError('fatigue-results', err.message);
   }
@@ -625,6 +653,7 @@ function solvePavementTab() {
 
     renderPavementResults();
     renderPavementCharts();
+    renderVerdictBanner();
   } catch (err) {
     showError('pavement-results', err.message);
   }
@@ -668,6 +697,7 @@ function importPavementCSV() {
 
     renderPavementResults();
     renderPavementCharts();
+    renderVerdictBanner();
   } catch (err) {
     showError('pavement-results', err.message);
   }
@@ -818,6 +848,7 @@ function solveOptimizerTab() {
     renderOptimizerResults();
     renderOptimizerCharts();
     renderAssetTable();
+    renderVerdictBanner();
   } catch (err) {
     showError('optimizer-results', err.message);
   }
@@ -1971,6 +2002,9 @@ const DEMO_STEPS = [
 
 function initDemo() {
   $('#demo-btn').addEventListener('click', () => {
+    // Clean restart: hide overlay, reset to step 1, then show fresh.
+    // No timers are used anywhere in the demo flow, so no stale callbacks.
+    $('#demo-overlay').classList.add('hidden');
     state.demoStep = 0;
     showDemoStep();
     $('#demo-overlay').classList.remove('hidden');

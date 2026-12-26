@@ -378,10 +378,13 @@ describe('detectPotholes', () => {
     for (const p of potholes) {
       assert.ok('distance' in p);
       assert.ok('peakG' in p);
+      assert.ok('peakIdx' in p);
       assert.ok('severity' in p);
       assert.ok('width' in p);
       assert.ok('startIdx' in p);
       assert.ok('endIdx' in p);
+      assert.equal(trace.distance[p.peakIdx], p.distance);
+      assert.equal(filtered[p.peakIdx], p.peakG);
       assert.ok(['Low', 'Moderate', 'Severe'].includes(p.severity));
     }
   });
@@ -537,6 +540,37 @@ describe('computeIRIFromProfile', () => {
     const iri1 = computeIRIFromProfile(profile, 0.1, 20);
     const iri2 = computeIRIFromProfile(profile, 0.1, 20);
     assert.equal(iri1, iri2);
+  });
+
+  test('ASTM E1926 rectified slope is invariant to spatial sample rate', () => {
+    // Regression: summing |z_s - z_u| per sample doubled IRI when halving dx.
+    // Integrating |z_s_dot - z_u_dot| * dt converges across sample intervals.
+    const lengthM = 100;
+    const speed = 20;
+    const sampleProfile = (dx) => {
+      const n = Math.floor(lengthM / dx) + 1;
+      const arr = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = i * dx;
+        arr[i] = 0.008 * Math.sin((2 * Math.PI * x) / 10) + 0.003 * Math.sin((2 * Math.PI * x) / 3);
+      }
+      return arr;
+    };
+
+    const iri10cm = computeIRIFromProfile(sampleProfile(0.1), 0.1, speed);
+    const iri5cm = computeIRIFromProfile(sampleProfile(0.05), 0.05, speed);
+    const iri25mm = computeIRIFromProfile(sampleProfile(0.025), 0.025, speed);
+
+    assert.ok(iri10cm > 0 && iri5cm > 0 && iri25mm > 0);
+    const ratio1 = iri5cm / iri10cm;
+    const ratio2 = iri25mm / iri5cm;
+    assert.ok(ratio1 > 0.85 && ratio1 < 1.15, `IRI drifted on 2x finer grid: ${iri10cm.toFixed(3)} vs ${iri5cm.toFixed(3)} (ratio ${ratio1.toFixed(3)})`);
+    assert.ok(ratio2 > 0.90 && ratio2 < 1.10, `IRI drifted on 4x finer grid: ${iri5cm.toFixed(3)} vs ${iri25mm.toFixed(3)} (ratio ${ratio2.toFixed(3)})`);
+  });
+
+  test('handles empty or single-sample profile without NaN', () => {
+    assert.equal(computeIRIFromProfile([], 0.1, 15), 0);
+    assert.equal(computeIRIFromProfile([0.01], 0.1, 15), 0);
   });
 });
 

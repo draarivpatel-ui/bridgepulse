@@ -167,6 +167,18 @@ export function remainingLife(
     }
   }
 
+  if (currentDamage >= 1.0) {
+    return {
+      yearsRemaining: 0,
+      annualDamage: baseAnnualDamage,
+      projectedDamage: currentDamage,
+      yearlyBreakdown: [],
+      category,
+      failed: true,
+      note: 'Cumulative damage already at or above failure threshold (D >= 1.0)',
+    };
+  }
+
   if (baseAnnualDamage <= 0) {
     return {
       yearsRemaining: Infinity,
@@ -174,6 +186,7 @@ export function remainingLife(
       projectedDamage: currentDamage,
       yearlyBreakdown: [],
       category,
+      failed: false,
       note: 'All stress ranges below fatigue threshold - infinite life',
     };
   }
@@ -259,12 +272,19 @@ export function syntheticTrafficSpectrum(adtt, category, seed = 42, days = 365) 
   const params = stressParams[category] || stressParams.C;
   const totalTrucks = Math.floor(adtt * days);
 
-  // Bin stress ranges into histogram
+  if (totalTrucks <= 0) {
+    return [];
+  }
+
+  // Bin stress ranges into histogram using bounded deterministic sampling
+  // (up to 10,000 Box-Muller draws) scaled via largest-remainder method so
+  // sum(n) === totalTrucks exactly without multi-million-iteration UI freezes.
   const bins = 20;
   const binWidth = (params.max - params.min) / bins;
-  const histogram = new Array(bins).fill(0);
+  const sampleN = Math.min(totalTrucks, 10000);
+  const sampleHist = new Array(bins).fill(0);
 
-  for (let i = 0; i < totalTrucks; i++) {
+  for (let i = 0; i < sampleN; i++) {
     // Box-Muller transform for normal distribution (deterministic with seeded rand)
     const u1 = rand();
     const u2 = rand();
@@ -273,7 +293,23 @@ export function syntheticTrafficSpectrum(adtt, category, seed = 42, days = 365) 
     stress = Math.max(params.min, Math.min(params.max, stress));
 
     const binIdx = Math.min(bins - 1, Math.floor((stress - params.min) / binWidth));
-    histogram[binIdx]++;
+    sampleHist[binIdx]++;
+  }
+
+  let histogram;
+  if (sampleN === totalTrucks) {
+    histogram = sampleHist;
+  } else {
+    const scale = totalTrucks / sampleN;
+    const raw = sampleHist.map((count) => count * scale);
+    histogram = raw.map((v) => Math.floor(v));
+    let remainder = totalTrucks - histogram.reduce((s, v) => s + v, 0);
+    const order = raw
+      .map((v, idx) => ({ idx, frac: v - histogram[idx] }))
+      .sort((a, b) => (b.frac !== a.frac ? b.frac - a.frac : a.idx - b.idx));
+    for (let k = 0; k < remainder; k++) {
+      histogram[order[k].idx]++;
+    }
   }
 
   // Convert histogram to spectrum

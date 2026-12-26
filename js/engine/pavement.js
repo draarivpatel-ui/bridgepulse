@@ -265,6 +265,7 @@ function finalizeCluster(accel, distance, startIdx, endIdx) {
   return {
     distance: distance[peakIdx],
     peakG,
+    peakIdx,
     severity,
     width,
     startIdx,
@@ -363,6 +364,10 @@ export function estimateIRI(filteredAccel, speed, sampleRate = 100) {
  * @returns {number} IRI in m/km
  */
 export function computeIRIFromProfile(profile, sampleInterval, speed) {
+  if (!profile || profile.length < 2 || sampleInterval <= 0 || speed <= 0) {
+    return 0;
+  }
+
   // Quarter-car model parameters (typical passenger car)
   const k_s = 30000; // suspension spring rate (N/m)
   const c_s = 2000;  // suspension damping (N*s/m)
@@ -395,8 +400,8 @@ export function computeIRIFromProfile(profile, sampleInterval, speed) {
     z_s += z_s_dot * dt;
     z_u += z_u_dot * dt;
 
-    // Accumulate suspension motion (z_s - z_u)
-    accumulatedMotion += Math.abs(z_s - z_u);
+    // Accumulate rectified suspension travel (ASTM E1926): integral(|z_s_dot - z_u_dot| dt)
+    accumulatedMotion += Math.abs(z_s_dot - z_u_dot) * dt;
   }
 
   // IRI = accumulated suspension motion per unit distance (m/km)

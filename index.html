@@ -20,10 +20,7 @@
           <line x1="30" y1="30" x2="30" y2="22" stroke="currentColor" stroke-width="1.5"/>
           <circle cx="20" cy="14" r="2.5" fill="currentColor"/>
         </svg>
-        <div>
-          <h1 class="app-title">BridgePulse</h1>
-          <span class="app-subtitle">Infrastructure Diagnostics Workbench</span>
-        </div>
+        <h1 class="app-title">BridgePulse</h1>
       </div>
       <div class="header-right">
         <span class="offline-badge" title="All computations run locally">
@@ -110,6 +107,20 @@
           </div>
         </div>
 
+        <div class="chart-card schematic-card">
+          <div class="schematic-header">
+            <h3>Beam Elevation &amp; Deflected Shape Schematic</h3>
+            <div class="schematic-legend">
+              <span class="legend-item"><span class="legend-swatch swatch-beam"></span>Span</span>
+              <span class="legend-item"><span class="legend-swatch swatch-total"></span>Total Deflection</span>
+              <span class="legend-item"><span class="legend-swatch swatch-live"></span>Live Deflection</span>
+              <span class="legend-item"><span class="legend-swatch swatch-load"></span>Loads</span>
+              <span class="legend-item"><span class="legend-swatch swatch-reaction"></span>Reactions</span>
+            </div>
+          </div>
+          <svg id="chart-schematic" class="chart schematic-svg" viewBox="0 0 900 220" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+
         <div class="charts-row">
           <div class="chart-card">
             <h3>Shear Force V(x)</h3>
@@ -134,7 +145,7 @@
         <div class="export-row">
           <button id="beam-export-csv" class="btn btn-small">Export CSV</button>
           <button id="beam-export-json" class="btn btn-small">Export JSON</button>
-          <button id="beam-to-fatigue" class="btn btn-small" title="Send the beam max stress to the Fatigue tab as a stress range estimate">Send Max Stress to Fatigue Tab</button>
+          <button id="beam-to-fatigue" class="btn btn-small" title="Send the beam live-load cyclic stress range to the Fatigue tab">Send Live Stress Range to Fatigue Tab</button>
         </div>
       </section>
 
@@ -232,8 +243,11 @@
               <input type="number" id="pave-seed" value="12345" min="1" step="1">
             </div>
             <div class="form-group">
-              <label>CSV Import (time,accel[,distance])</label>
-              <textarea id="pave-csv" rows="4" placeholder="Paste CSV data here or use synthetic trace..."></textarea>
+              <div class="csv-label-row">
+                <label for="pave-csv">CSV Import (time,accel[,distance])</label>
+                <button id="pave-load-sample" class="btn btn-small" type="button">Load Sample CSV</button>
+              </div>
+              <textarea id="pave-csv" rows="4" placeholder="Paste CSV data here or click Load Sample CSV..."></textarea>
             </div>
             <div class="btn-row">
               <button id="pave-synthetic" class="btn btn-primary">Generate Synthetic</button>
@@ -294,11 +308,30 @@
               <label for="opt-count">Number of Assets</label>
               <input type="number" id="opt-count" value="10" min="4" max="30" step="1">
             </div>
+            <div class="form-group weight-sliders">
+              <label>BCR Objective Weights</label>
+              <div class="weight-slider-row">
+                <label for="opt-weight-risk">Risk</label>
+                <input type="range" id="opt-weight-risk" min="0" max="3" step="0.1" value="1.0">
+                <span id="opt-weight-risk-val" class="weight-val">1.0</span>
+              </div>
+              <div class="weight-slider-row">
+                <label for="opt-weight-safety">Safety</label>
+                <input type="range" id="opt-weight-safety" min="0" max="3" step="0.1" value="1.0">
+                <span id="opt-weight-safety-val" class="weight-val">1.0</span>
+              </div>
+              <div class="weight-slider-row">
+                <label for="opt-weight-delay">Delay</label>
+                <input type="range" id="opt-weight-delay" min="0" max="3" step="0.1" value="0.5">
+                <span id="opt-weight-delay-val" class="weight-val">0.5</span>
+              </div>
+            </div>
             <button id="opt-solve" class="btn btn-primary btn-block">Optimize Portfolio</button>
           </div>
 
           <div class="results-card">
             <h2>Optimization Results</h2>
+            <div id="optimizer-comparison" class="optimizer-comparison hidden"></div>
             <div id="optimizer-results" class="results-grid"></div>
           </div>
         </div>
@@ -317,7 +350,7 @@
           <h3>Asset Details</h3>
           <table id="asset-table" class="asset-table">
             <thead>
-              <tr><th>Asset</th><th>Type</th><th>Condition</th><th>Risk</th><th>Cost ($M)</th><th>BCR</th><th>Status</th></tr>
+              <tr><th>Asset</th><th>Type</th><th>Condition</th><th>Risk</th><th>Cost ($M)</th><th>Life Ext. (yr)</th><th>BCR</th><th>Status</th></tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -332,23 +365,20 @@
     </main>
 
     <!-- Sustainability -->
-    <section class="chart-card" id="sustainability-section">
-      <h3>Sustainability &amp; Asset Life Extension</h3>
-      <p>
-        Preventive maintenance and early intervention extend the service life of bridges and
-        pavements, deferring or avoiding premature demolition and replacement. BridgePulse supports
-        this goal with engineering evidence: fatigue damage accumulation shows when steel details
-        approach critical damage so repairs can be scheduled before failure; early pothole detection
-        catches deterioration when localized repair is far cheaper than full reconstruction; and the
-        budget optimizer directs limited funds toward the assets where intervention extends life the
-        most. Every year of service life extended avoids the material, energy, and waste impacts of
-        early replacement.
-      </p>
-      <p>
-        BridgePulse deliberately does not estimate CO2 or embodied-carbon figures. It provides the
-        remaining-life, condition, and risk inputs that asset managers need to make those
-        sustainability trade-offs themselves.
-      </p>
+    <section class="sustainability-section" id="sustainability-section">
+      <div class="sustainability-body">
+        <h3>Sustainability &amp; Asset Life Extension</h3>
+        <p>
+          Preventive maintenance extends bridge and pavement service life, deferring premature
+          demolition and replacement. BridgePulse provides deterministic remaining-life, condition,
+          and risk evidence so teams can schedule fatigue repairs before failure, patch potholes
+          early, and direct limited capital where life extension is highest.
+        </p>
+        <p class="sustainability-note">
+          Scope note: BridgePulse deliberately does not estimate CO2 or embodied-carbon figures; it
+          supplies the engineering inputs asset managers need to evaluate those trade-offs directly.
+        </p>
+      </div>
     </section>
 
     <!-- Footer -->

@@ -72,9 +72,12 @@ export function solveBeam(config) {
     computeDeflection(supportType, x, L, w, pointLoads, reactions, EI)
   );
 
-  // Live-load-only deflection (point loads only, w=0) for AASHTO L/800 check.
-  // AASHTO LRFD deflection criteria apply to live load alone, not dead + live.
+  // Live-load-only response (point loads only, w=0) for AASHTO deflection check
+  // and cyclic live-load stress range handoff to the Fatigue module.
+  // AASHTO LRFD deflection and fatigue criteria apply to live load alone, not dead + live.
   const liveReactions = computeReactions(supportType, L, 0, pointLoads);
+  const liveMoment = xs.map((x) => computeMoment(supportType, x, L, 0, pointLoads, liveReactions));
+  const liveStress = liveMoment.map((M) => (M * c) / I);
   const liveDeflection = xs.map((x) =>
     computeDeflection(supportType, x, L, 0, pointLoads, liveReactions, EI)
   );
@@ -84,22 +87,36 @@ export function solveBeam(config) {
   const maxShear = Math.max(...shear.map(Math.abs));
   const maxStress = Math.max(...stress.map(Math.abs));
   const maxDeflection = Math.max(...deflection.map(Math.abs));
+  const liveLoadMaxStress = liveStress.length > 0
+    ? Math.max(...liveStress.map(Math.abs))
+    : 0;
   const liveLoadMaxDeflection = liveDeflection.length > 0
     ? Math.max(...liveDeflection.map(Math.abs))
     : 0;
 
-  // AASHTO L/800 deflection limit (live load only per AASHTO LRFD)
-  const deflectionLimit = L / 800;
+  // AASHTO LRFD live-load deflection limit:
+  // L/800 for simply-supported highway spans, L/300 for cantilevers
+  const deflectionLimitRatio = supportType === 'cantilever' ? 300 : 800;
+  const deflectionLimitLabel = supportType === 'cantilever' ? 'L/300' : 'L/800';
+  const deflectionLimit = L / deflectionLimitRatio;
   const deflectionPass = liveLoadMaxDeflection <= deflectionLimit;
   const deflectionRatio = deflectionLimit > 0 ? liveLoadMaxDeflection / deflectionLimit : 0;
 
-  // Fundamental natural frequency: f1 = (pi / (2 * L^2)) * sqrt(E * I / m_bar)
+  // Fundamental natural frequency:
+  // Simply-supported: f1 = (pi / (2 * L^2)) * sqrt(E * I / m_bar)
+  // Cantilever (mode 1, beta1*L = 1.87510407):
+  //   f1 = (1.87510407^2 / (2 * pi * L^2)) * sqrt(E * I / m_bar)
   // E is provided in kN/m^2; convert to N/m^2 (Pa) by multiplying by 1000
   // so units are consistent with mBar in kg/m.
   let f1 = null;
   if (mBar > 0) {
     const E_Pa = E * 1000; // kN/m^2 -> N/m^2
-    f1 = (Math.PI / (2 * L * L)) * Math.sqrt((E_Pa * I) / mBar);
+    if (supportType === 'cantilever') {
+      const beta1L = 1.87510407;
+      f1 = ((beta1L * beta1L) / (2 * Math.PI * L * L)) * Math.sqrt((E_Pa * I) / mBar);
+    } else {
+      f1 = (Math.PI / (2 * L * L)) * Math.sqrt((E_Pa * I) / mBar);
+    }
   }
 
   return {
@@ -117,13 +134,17 @@ export function solveBeam(config) {
     moment,
     stress,
     deflection,
+    liveMoment,
+    liveStress,
     liveDeflection,
     maxMoment,
     maxShear,
     maxStress,
     maxDeflection,
+    liveLoadMaxStress,
     liveLoadMaxDeflection,
     deflectionLimit,
+    deflectionLimitLabel,
     deflectionPass,
     deflectionRatio,
     f1,
@@ -301,7 +322,8 @@ function computeDeflection(supportType, x, L, w, pointLoads, reactions, EI) {
       }
     }
 
-    return y;
+    // Return downward-negative deflection to match simply-supported sign convention
+    return y === 0 ? 0 : -y;
   }
 }
 

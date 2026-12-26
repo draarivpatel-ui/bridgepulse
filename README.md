@@ -17,34 +17,36 @@ All computations run entirely in the browser with zero external dependencies. No
 
 ### 1. Beam & Deflection Analysis
 - Euler-Bernoulli beam solver for simply-supported and cantilevered spans
-- Exact closed-form shear V(x), bending moment M(x), flexural stress sigma(x) = M*c/I, and deflection delta(x)
+- Exact closed-form shear V(x), bending moment M(x), flexural stress sigma(x) = M*c/I, and deflection delta(x) (downward-negative sign convention for both support types)
+- Live SVG beam elevation schematic with supports, UDL and axle loads, exaggerated total and live-load deflected shapes, and reaction forces/moments
 - Uniform dead load plus multiple moving point (axle) loads
-- AASHTO L/800 deflection limit check on live load (point loads) only, per AASHTO LRFD practice
-- Fundamental natural frequency: f1 = (pi / (2*L^2)) * sqrt(E*I/m_bar), with E converted from kN/m^2 to N/m^2 for unit consistency with mass in kg/m
-- Interactive SVG diagrams for shear, moment, deflection, and stress
+- AASHTO LRFD live-load deflection limit check: L/800 for simply-supported spans and L/300 for cantilevers
+- Fundamental natural frequency: simply-supported `f1 = (pi / (2*L^2)) * sqrt(E*I/m_bar)`, cantilever `f1 = (1.8751^2 / (2*pi*L^2)) * sqrt(E*I/m_bar)` (~`0.5596/L^2 * sqrt(E*I/m_bar)`), with E converted from kN/m^2 to N/m^2 for unit consistency with mass in kg/m
+- One-click Beam-to-Fatigue handoff sending the live-load cyclic stress range (excluding static dead load)
+- Interactive SVG diagrams with hover crosshairs for shear, moment, deflection, and stress
 
 ### 2. Fatigue Life Prediction
 - Basquin S-N law: N = A / (Delta_sigma)^m
 - AASHTO steel bridge detail categories A through E with published LRFD SI constants (Table 6.6.1.2.5-1)
-- Palmgren-Miner cumulative damage: D = sum(n_i / N_i), with status based on total cumulative damage including prior damage D0
+- Palmgren-Miner cumulative damage: D = sum(n_i / N_i), with status based on current total cumulative damage including prior damage D0
 - Remaining service life estimation with annual ADTT traffic growth sensitivity
-- Log-log S-N curve visualization with threshold markers
-- Deterministic synthetic traffic spectrum generation
+- Log-log S-N curve visualization with CAFL threshold marker, shaded Infinite Life Region, and active operating stress point
+- Bounded deterministic synthetic traffic spectrum generation (largest-remainder scaling preserves exact annual cycle count)
 
 ### 3. Pavement & Pothole Scan
 - Deterministic synthetic Z-axis accelerometer trace generation (seeded PRNG)
-- CSV import for real accelerometer data
+- CSV import for real accelerometer data plus a one-click Load Sample CSV demo button
 - High-pass gravity removal filter
 - RMS roughness index with windowed analysis
-- Peak-threshold pothole detection with event clustering
+- Peak-threshold pothole detection with event clustering and exact peak index tracking
 - Severity classification: Low / Moderate / Severe
-- International Roughness Index (IRI) estimation in m/km
-- Accelerometer trace visualization with detected pothole markers
+- International Roughness Index (IRI) estimation in m/km, plus ASTM E1926 rectified-slope quarter-car profile simulator
+- Accelerometer trace visualization using min-max bucket decimation so sharp spikes are preserved
 
 ### 4. Budget Optimizer
 - Multi-asset maintenance prioritization across bridge and road portfolios
-- Benefit-cost ratio (BCR) greedy optimization
-- 0/1 Knapsack dynamic programming for optimal subset selection
+- Benefit-cost ratio (BCR) greedy optimization and 0/1 Knapsack dynamic programming with side-by-side benefit comparison badge
+- Configurable Risk, Safety, and Delay objective weights
 - Risk-weighted life extension and safety margin maximization
 - Pareto frontier visualization (budget vs benefit)
 - Portfolio risk assessment and risk reduction calculation
@@ -66,6 +68,7 @@ bridgepulse-smartinfra/
 ├── index.html              # Main application shell
 ├── styles.css              # Light/dark theme, engineering aesthetic
 ├── package.json            # Node.js project config (test/check scripts)
+├── LICENSE                 # MIT License
 ├── .nojekyll               # GitHub Pages zero-byte marker
 ├── js/
 │   ├── app.js              # UI controller, SVG chart rendering, demo system
@@ -99,15 +102,17 @@ Simply-supported beam with UDL `w` and point loads `P_i` at `a_i`:
 - Deflection (Macaulay): `EI * y(x) = R_A*x^3/6 - w*x^4/24 - sum(P_i * <x-a_i>^3/6) + C1*x`
 - Midspan moment (center load): `M_mid = P*L/4 + w*L^2/8`
 - Midspan deflection: `delta_mid = P*L^3/(48*EI) + 5*w*L^4/(384*EI)`
-- Deflection limit: `delta_live <= L/800` (AASHTO LRFD, applied to live load only)
+- Deflection limit: `delta_live <= L/800` for simply-supported highway spans (AASHTO LRFD, applied to live load only)
 - Natural frequency: `f1 = (pi / (2*L^2)) * sqrt(E*I / m_bar)` with E in N/m^2 (Pa); the solver converts the user-provided kN/m^2 value by multiplying by 1000
 
 Cantilever beam (fixed at x=0):
 
 - Fixed-end moment: `M_A = w*L^2/2 + sum(P_i * a_i)`
 - Moment: `M(x) = -w*(L-x)^2/2 - sum(P_i * (a_i - x))` for `a_i >= x`
-- Free-end deflection (UDL): `delta(L) = w*L^4/(8*EI)`
-- Free-end deflection (point load): `delta(L) = P*L^3/(3*EI)`
+- Free-end deflection (UDL, downward-negative): `delta(L) = -w*L^4/(8*EI)`
+- Free-end deflection (point load, downward-negative): `delta(L) = -P*L^3/(3*EI)`
+- Deflection limit: `delta_live <= L/300` for cantilevers (AASHTO LRFD, applied to live load only)
+- Natural frequency (mode 1, `beta1*L = 1.87510407`): `f1 = (1.87510407^2 / (2*pi*L^2)) * sqrt(E*I / m_bar)` (~`0.5596 / L^2 * sqrt(E*I / m_bar)`) with E converted to N/m^2
 
 ### Fatigue (Basquin + Palmgren-Miner)
 
@@ -130,11 +135,11 @@ Cantilever beam (fixed at x=0):
 - Pothole detection: `|a_filtered| >= threshold` with clustering by `minClusterDist`
 - Severity: Low (< 0.5g), Moderate (0.5-1.0g), Severe (>= 1.0g)
 - IRI estimate: `IRI = 80.0 * RMS(g) * sqrt(speed/15)` clamped to [0.5, 20] m/km. This is a simplified empirical estimator calibrated so the preset scenarios land in realistic IRI bands; real IRI measurement requires quarter-car simulation (also implemented as `computeIRIFromProfile`)
-- Quarter-car IRI: simulates spring-damper system over road profile
+- Quarter-car IRI (ASTM E1926 rectified slope): `IRI = (1/L) * integral(|z_s_dot - z_u_dot| dt) * 1000` (m/km)
 
 ### Optimizer (BCR + Knapsack)
 
-- Benefit-Cost Ratio: `BCR = (risk*lifeExt + safety*trafficFactor*100 + delay*userCost*lifeExt) / cost`
+- Benefit-Cost Ratio: `BCR = (w_risk * riskScore * lifeExt + w_safety * safetyImprovement * (log10(traffic)/5) * 100 + w_delay * userDelayCost * lifeExt) / repairCost` (default weights `w_risk=1.0`, `w_safety=1.0`, `w_delay=0.5`)
 - Greedy: sort by BCR descending, select until budget exhausted
 - Knapsack DP: `dp[i][c] = max(dp[i-1][c], dp[i-1][c-cost_i] + benefit_i)`
 - Portfolio risk: `risk = sum(riskScore * (100-condition)/100 * traffic) / sum(traffic)`
@@ -153,10 +158,10 @@ Then open `http://localhost:8000` in any modern browser. A hosted copy is also a
 For development and testing:
 
 ```bash
-# Run 381 deterministic unit tests
+# Run 392 deterministic unit tests
 npm test
 
-# Run verification checks (syntax, URLs, paths, dashes)
+# Run 36 verification checks (syntax, URLs, paths, dashes)
 npm run check
 ```
 
@@ -164,7 +169,7 @@ Requires Node.js >= 18.0.0 for testing only. The application itself runs entirel
 
 ## Testing
 
-- **381 deterministic unit tests** via `node --test` (Node.js built-in test runner)
+- **392 deterministic unit tests** via `node --test` (Node.js built-in test runner)
 - Zero `Math.random()` anywhere in engine or application code
 - Seeded PRNG (mulberry32) for all synthetic data generation
 - Tests cover:
@@ -224,7 +229,7 @@ This project was developed solo by draarivpatel-ui with AI-assisted development 
 - Creating the user interface and SVG chart rendering
 - Writing documentation
 
-All structural and fatigue calculations use established, published formulas from civil engineering standards, with exact published AASHTO LRFD SI constants. One estimator is intentionally simplified and is disclosed as such: the accelerometer-based IRI estimate is an empirical calibration, not a quarter-car simulation (a quarter-car estimator is also implemented separately). Correctness is verified by the automated test suite (381 deterministic tests plus `npm run check`), not by manual review claims.
+All structural and fatigue calculations use established, published formulas from civil engineering standards, with exact published AASHTO LRFD SI constants. One estimator is intentionally simplified and is disclosed as such: the accelerometer-based IRI estimate is an empirical calibration, not a quarter-car simulation (a quarter-car estimator is also implemented separately). Correctness is verified by the automated test suite (392 deterministic tests plus 36 checks via `npm run check`), not by manual review claims.
 
 ## License
 

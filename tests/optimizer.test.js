@@ -225,10 +225,12 @@ describe('optimizePortfolio: BCR Greedy', () => {
     assert.equal(result.selected.length + result.skipped.length, assets.length);
   });
 
-  test('zero budget selects nothing', () => {
+  test('zero budget selects nothing and returns finite 0 utilization', () => {
     const result = optimizePortfolio(assets, 0, { method: 'bcr' });
     assert.equal(result.selected.length, 0);
     assert.equal(result.totalCost, 0);
+    assert.equal(result.utilization, 0);
+    assert.ok(Number.isFinite(result.utilization));
   });
 
   test('very large budget selects everything', () => {
@@ -317,9 +319,11 @@ describe('optimizePortfolio: Knapsack DP', () => {
     assert.equal(result.selected.length + result.skipped.length, assets.length);
   });
 
-  test('zero budget selects nothing', () => {
+  test('zero budget selects nothing and returns finite 0 utilization', () => {
     const result = optimizePortfolio(assets, 0, { method: 'knapsack' });
     assert.equal(result.selected.length, 0);
+    assert.equal(result.utilization, 0);
+    assert.ok(Number.isFinite(result.utilization));
   });
 
   test('is deterministic', () => {
@@ -501,6 +505,18 @@ describe('riskReduction', () => {
     if (result.before > 0) {
       approxEqual(result.reductionPercent, (result.reduction / result.before) * 100, 1e-10);
     }
+  });
+
+  test('guards against division-by-zero NaN on empty or zero-risk portfolios', () => {
+    const empty = riskReduction([], []);
+    assert.equal(empty.reductionPercent, 0);
+    assert.ok(Number.isFinite(empty.reductionPercent));
+
+    const zeroRisk = riskReduction([makeAsset({ id: 'z1', condition: 100, riskScore: 0 })], ['z1']);
+    assert.equal(zeroRisk.reductionPercent, 0);
+    assert.ok(Number.isFinite(zeroRisk.reductionPercent));
+
+    assert.equal(benefitCostRatio(makeAsset({ repairCost: 0 })), 0);
   });
 });
 

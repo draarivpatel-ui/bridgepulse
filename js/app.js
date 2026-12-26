@@ -22,6 +22,7 @@ import {
   generateSyntheticTrace,
   analyzePavement,
   parseAccelCSV,
+  exportAccelCSV,
   highPassFilter,
 } from './engine/pavement.js';
 import {
@@ -195,12 +196,19 @@ function loadPreset(id) {
   $('#pave-duration').value = preset.pavement.duration;
   $('#pave-speed').value = preset.pavement.speed;
   $('#pave-roughness').value = preset.pavement.roughness;
+  $('#pave-threshold').value = preset.pavement.threshold ?? 0.3;
   $('#pave-seed').value = preset.pavement.seed;
 
   // Optimizer config
   $('#opt-budget').value = preset.portfolio.budget;
   $('#opt-seed').value = preset.portfolio.seed;
   $('#opt-count').value = preset.portfolio.assetCount;
+  $('#opt-weight-risk').value = '1.0';
+  $('#opt-weight-risk-val').textContent = '1.0';
+  $('#opt-weight-safety').value = '1.0';
+  $('#opt-weight-safety-val').textContent = '1.0';
+  $('#opt-weight-delay').value = '0.5';
+  $('#opt-weight-delay-val').textContent = '0.5';
 
   // Auto-solve all
   solveBeamTab();
@@ -240,7 +248,9 @@ function initBeamTab() {
   renderPointLoads();
 
   $('#add-point-load').addEventListener('click', () => {
-    state.pointLoads.push({ P: 100, a: 10 });
+    const L = parseFloat($('#beam-L').value) || 20;
+    const defaultA = Math.min(L, Math.max(0, Math.round(L / 2)));
+    state.pointLoads.push({ P: 100, a: defaultA });
     renderPointLoads();
   });
 
@@ -254,10 +264,10 @@ function initBeamTab() {
     downloadFile(toJSON(state.beamResult), 'bridgepulse-beam.json', 'application/json');
   });
   $('#beam-to-fatigue').addEventListener('click', () => {
-    // Connect the tabs: send the beam max flexural stress (converted from
-    // kN/m^2 to MPa) to the Fatigue tab as a stress range estimate.
+    // Connect the tabs: send the beam live-load cyclic stress range (converted
+    // from kN/m^2 to MPa) to the Fatigue tab, since dead load does not cycle.
     if (state.beamResult) {
-      $('#fatigue-stress').value = (state.beamResult.maxStress / 1000).toFixed(1);
+      $('#fatigue-stress').value = (state.beamResult.liveLoadMaxStress / 1000).toFixed(1);
     }
     switchTab('fatigue');
     solveFatigueTab();
@@ -291,25 +301,32 @@ function renderBeamResults() {
   const container = $('#beam-results');
   container.innerHTML = '';
 
+  const limitLabel = r.deflectionLimitLabel || (r.supportType === 'cantilever' ? 'L/300' : 'L/800');
+  const secondReaction = r.supportType === 'cantilever'
+    ? { label: 'Fixed-End Moment M_A', value: r.reactions.M_A.toFixed(2), unit: 'kN-m' }
+    : { label: 'Reaction R_B', value: r.reactions.R_B.toFixed(2), unit: 'kN' };
+
   const items = [
     { label: 'Max Moment', value: r.maxMoment.toFixed(2), unit: 'kN-m' },
     { label: 'Max Shear', value: r.maxShear.toFixed(2), unit: 'kN' },
-    { label: 'Max Stress', value: (r.maxStress / 1000).toFixed(2), unit: 'MPa' },
-    { label: 'Max Deflection', value: (r.maxDeflection * 1000).toFixed(2), unit: 'mm' },
+    { label: 'Max Stress (Total)', value: (r.maxStress / 1000).toFixed(2), unit: 'MPa' },
+    { label: 'Live Stress Range', value: ((r.liveLoadMaxStress ?? 0) / 1000).toFixed(2), unit: 'MPa' },
+    { label: 'Max Deflection (Total)', value: (r.maxDeflection * 1000).toFixed(2), unit: 'mm' },
+    { label: 'Max Deflection (Live Load)', value: ((r.liveLoadMaxDeflection ?? 0) * 1000).toFixed(2), unit: 'mm' },
     {
-      label: 'AASHTO L/800 (Live Load) Limit',
+      label: `AASHTO ${limitLabel} (Live Load) Limit`,
       value: (r.deflectionLimit * 1000).toFixed(2),
       unit: 'mm',
       cls: r.deflectionPass ? 'result-pass' : 'result-fail',
     },
     {
-      label: 'AASHTO L/800 (Live Load)',
+      label: `AASHTO ${limitLabel} (Live Load)`,
       value: r.deflectionPass ? 'PASS' : 'FAIL',
       unit: `${(r.deflectionRatio * 100).toFixed(0)}% of limit`,
       cls: r.deflectionPass ? 'result-pass' : 'result-fail',
     },
     { label: 'Reaction R_A', value: r.reactions.R_A.toFixed(2), unit: 'kN' },
-    { label: 'Reaction R_B', value: r.reactions.R_B.toFixed(2), unit: 'kN' },
+    secondReaction,
   ];
 
   if (r.f1) {
@@ -333,6 +350,8 @@ function renderBeamResults() {
 function renderBeamCharts() {
   const r = state.beamResult;
   if (!r) return;
+
+  drawBeamSchematic('#chart-schematic', r);
 
   drawLineChart('#chart-shear', r.xs, r.shear, {
     xLabel: 'x (m)', yLabel: 'V (kN)', color: cssVar('--accent'),
@@ -426,9 +445,9 @@ function renderFatigueResults() {
   const yearsRemaining = r.life.yearsRemaining;
 
   // Total cumulative damage includes prior damage plus newly accumulated damage.
-  // Status must reflect total damage, not just the current-year spectrum.
+  // Status reflects current cumulative damage, not whether a 200-year projection eventually reaches 1.0.
   const totalDamage = r.currentDamage + r.damage.D;
-  const isFailed = totalDamage >= 1.0 || r.life.failed;
+  const isFailed = totalDamage >= 1.0;
   const isCritical = totalDamage >= 0.75 || (yearsRemaining !== Infinity && yearsRemaining <= 2);
   const statusText = isFailed ? 'EXHAUSTED' : isCritical ? 'CRITICAL' : totalDamage > 0.5 ? 'ELEVATED' : 'SAFE';
   const statusCls = isFailed ? 'result-fail' : isCritical ? 'result-fail' : totalDamage > 0.5 ? 'result-warn' : 'result-pass';
@@ -476,10 +495,40 @@ function renderFatigueCharts() {
   const r = state.fatigueResult;
   if (!r) return;
 
+  const cat = AASHTO_CATEGORIES[r.category];
+
+  // Determine active operating stress range for S-N marker:
+  // If stress override is active, use it directly; otherwise compute the
+  // root-mean-cube (Miner-equivalent) stress range of the damaging bins (or
+  // full spectrum when all bins are below CAFL).
+  let operatingStress = null;
+  let operatingLabel = '';
+  if (r.stressOverride > 0) {
+    operatingStress = r.stressOverride;
+    operatingLabel = `Operating ${operatingStress.toFixed(1)} MPa`;
+  } else if (r.damage && r.damage.details && r.damage.details.length > 0) {
+    const damagingBins = r.damage.details.filter((d) => d.damage > 0 && d.n > 0);
+    const activeBins = damagingBins.length > 0 ? damagingBins : r.damage.details.filter((d) => d.n > 0);
+    const totalN = activeBins.reduce((s, d) => s + d.n, 0);
+    if (totalN > 0) {
+      const sumCube = activeBins.reduce((s, d) => s + d.n * Math.pow(d.deltaSigma, 3), 0);
+      operatingStress = Math.cbrt(sumCube / totalN);
+      operatingLabel = damagingBins.length > 0
+        ? `Eff. Damaging ${operatingStress.toFixed(1)} MPa`
+        : `Eff. Stress ${operatingStress.toFixed(1)} MPa`;
+    }
+  }
+  const operatingN = operatingStress ? cyclesToFailure(operatingStress, r.category) : Infinity;
+
   // S-N Curve (log-log)
   drawLogLogChart('#chart-sn', r.snCurve, {
     xLabel: 'Stress Range (MPa)', yLabel: 'Cycles to Failure N',
-    threshold: AASHTO_CATEGORIES[r.category].threshold,
+    threshold: cat.threshold,
+    A: cat.A,
+    m: cat.m,
+    operatingStress,
+    operatingN,
+    operatingLabel,
   });
 
   // Damage accumulation over years
@@ -513,6 +562,7 @@ function renderFatigueCharts() {
 function initPavementTab() {
   $('#pave-synthetic').addEventListener('click', solvePavementTab);
   $('#pave-import').addEventListener('click', importPavementCSV);
+  $('#pave-load-sample').addEventListener('click', loadSamplePavementCSV);
   $('#pave-export-csv').addEventListener('click', () => {
     if (!state.pavementResult) return;
     downloadFile(pavementToCSV(state.pavementResult), 'bridgepulse-pavement.csv', 'text/csv');
@@ -521,6 +571,25 @@ function initPavementTab() {
     if (!state.pavementResult) return;
     downloadFile(toJSON(state.pavementResult), 'bridgepulse-pavement.json', 'application/json');
   });
+}
+
+function loadSamplePavementCSV() {
+  const sampleTrace = generateSyntheticTrace({
+    duration: 15,
+    sampleRate: 50,
+    speed: 12,
+    seed: 4242,
+    roughness: 0.25,
+    potholes: [
+      { position: 45, severity: 1.2, width: 1.2 },
+      { position: 120, severity: 0.85, width: 1.0 },
+    ],
+  });
+  const csv = exportAccelCSV(sampleTrace.time, sampleTrace.accel, sampleTrace.distance);
+  $('#pave-csv').value = csv;
+  $('#pave-speed').value = 12;
+  $('#pave-threshold').value = 0.3;
+  importPavementCSV();
 }
 
 function solvePavementTab() {
@@ -678,6 +747,16 @@ function renderPavementCharts() {
 
 function initOptimizerTab() {
   $('#opt-solve').addEventListener('click', solveOptimizerTab);
+  for (const [sliderId, valId] of [
+    ['#opt-weight-risk', '#opt-weight-risk-val'],
+    ['#opt-weight-safety', '#opt-weight-safety-val'],
+    ['#opt-weight-delay', '#opt-weight-delay-val'],
+  ]) {
+    $(sliderId).addEventListener('input', () => {
+      $(valId).textContent = parseFloat($(sliderId).value).toFixed(1);
+      solveOptimizerTab();
+    });
+  }
   $('#opt-export-csv').addEventListener('click', () => {
     if (!state.optimizerResult) return;
     downloadFile(optimizerToCSV(state.optimizerResult), 'bridgepulse-optimizer.csv', 'text/csv');
@@ -689,21 +768,38 @@ function initOptimizerTab() {
   $('#report-print').addEventListener('click', printReport);
 }
 
+function getOptimizerWeights() {
+  return {
+    risk: parseFloat($('#opt-weight-risk').value),
+    safety: parseFloat($('#opt-weight-safety').value),
+    delay: parseFloat($('#opt-weight-delay').value),
+  };
+}
+
 function solveOptimizerTab() {
   const budget = parseFloat($('#opt-budget').value);
   const method = $('#opt-method').value;
   const seed = parseInt($('#opt-seed').value, 10);
   const count = parseInt($('#opt-count').value, 10);
+  const weights = getOptimizerWeights();
 
   try {
     const assets = generateSyntheticPortfolio(seed, count);
     state.optimizerAssets = assets;
 
-    const result = optimizePortfolio(assets, budget, { method });
+    const result = optimizePortfolio(assets, budget, { weights, method });
+    const altMethod = method === 'bcr' ? 'knapsack' : 'bcr';
+    const altResult = optimizePortfolio(assets, budget, { weights, method: altMethod });
+
+    const bcrBenefit = method === 'bcr' ? result.totalBenefit : altResult.totalBenefit;
+    const knapsackBenefit = method === 'knapsack' ? result.totalBenefit : altResult.totalBenefit;
+    const deltaBenefit = knapsackBenefit - bcrBenefit;
+    const deltaPercent = bcrBenefit > 0 ? (deltaBenefit / bcrBenefit) * 100 : 0;
+
     state.optimizerResult = result;
 
-    // Compute Pareto frontier using the same method
-    const pareto = paretoFrontier(assets, budget * 2, 20, {}, method);
+    // Compute Pareto frontier using the same method and weights
+    const pareto = paretoFrontier(assets, budget * 2, 20, weights, method);
 
     // Risk reduction
     const selectedIds = result.selected.map((a) => a.id);
@@ -711,6 +807,13 @@ function solveOptimizerTab() {
 
     state.optimizerResult.pareto = pareto;
     state.optimizerResult.risk = risk;
+    state.optimizerResult.weights = weights;
+    state.optimizerResult.comparison = {
+      bcrBenefit,
+      knapsackBenefit,
+      deltaBenefit,
+      deltaPercent,
+    };
 
     renderOptimizerResults();
     renderOptimizerCharts();
@@ -724,6 +827,28 @@ function renderOptimizerResults() {
   const r = state.optimizerResult;
   const container = $('#optimizer-results');
   container.innerHTML = '';
+
+  const compEl = $('#optimizer-comparison');
+  if (compEl && r.comparison) {
+    const { bcrBenefit, knapsackBenefit, deltaBenefit, deltaPercent } = r.comparison;
+    compEl.innerHTML = '';
+    const hasGain = deltaBenefit > 0.05;
+    const badge = h(
+      'span',
+      { className: `comparison-badge${hasGain ? ' gain' : ''}` },
+      hasGain
+        ? `Knapsack DP +${deltaBenefit.toFixed(1)} (+${deltaPercent.toFixed(1)}%) vs BCR Greedy`
+        : 'Knapsack DP = BCR Greedy (Optimal Match)'
+    );
+    const metrics = h(
+      'span',
+      { className: 'comparison-metrics' },
+      `Knapsack DP: ${knapsackBenefit.toFixed(1)} | BCR Greedy: ${bcrBenefit.toFixed(1)}`
+    );
+    compEl.appendChild(badge);
+    compEl.appendChild(metrics);
+    compEl.classList.remove('hidden');
+  }
 
   const items = [
     { label: 'Budget', value: `$${r.budget.toFixed(1)}`, unit: 'M' },
@@ -765,7 +890,7 @@ function renderOptimizerCharts() {
   // BCR ranking
   const allAssets = [...r.selected, ...r.skipped].sort((a, b) => b.bcr - a.bcr);
   drawBarChart('#chart-bcr', allAssets.map((a) => ({
-    label: a.name.length > 12 ? a.name.substring(0, 12) + '...' : a.name,
+    label: a.name.length > 18 ? a.name.substring(0, 17) + '...' : a.name,
     value: a.bcr,
     color: a.selected ? cssVar('--success') : cssVar('--text-muted'),
   })), {
@@ -790,6 +915,7 @@ function renderAssetTable() {
     tr.appendChild(h('td', {}, a.condition.toFixed(0)));
     tr.appendChild(h('td', {}, a.riskScore.toFixed(2)));
     tr.appendChild(h('td', {}, `$${a.repairCost.toFixed(2)}M`));
+    tr.appendChild(h('td', {}, a.lifeExtension.toFixed(1)));
     tr.appendChild(h('td', {}, a.bcr.toFixed(2)));
     const statusTd = h('td', {});
     statusTd.appendChild(h('span', {
@@ -813,7 +939,7 @@ function printReport() {
       D: totalDamage,
       annualD: state.fatigueResult.damage.D,
       currentDamage: state.fatigueResult.currentDamage,
-      failed: totalDamage >= 1.0 || state.fatigueResult.life.failed,
+      failed: totalDamage >= 1.0,
       yearsRemaining: state.fatigueResult.life.yearsRemaining,
     } : null,
     pavementResult: state.pavementResult,
@@ -854,7 +980,279 @@ function drawChartMessage(selector, message) {
 }
 
 /**
- * Draw a standard line chart.
+ * Draw live SVG Bridge/Beam Elevation & Deflected Shape Schematic.
+ */
+function drawBeamSchematic(selector, r) {
+  const svg = $(selector);
+  if (!svg || !r) return;
+  svg.innerHTML = '';
+
+  const vb = svg.viewBox.baseVal;
+  const W = vb.width || 900;
+  const H = vb.height || 220;
+  const x0 = 96;
+  const x1 = W - 76;
+  const spanW = x1 - x0;
+  const beamY = 104;
+  const beamH = 10;
+  const sx = (x) => x0 + (x / r.L) * spanW;
+
+  const textColor = cssVar('--text-primary');
+  const mutedColor = cssVar('--text-secondary');
+  const dangerColor = cssVar('--danger');
+  const warnColor = cssVar('--warning');
+  const liveColor = cssVar('--accent-light');
+  const successColor = cssVar('--success');
+  const axisColor = cssVar('--chart-axis');
+
+  // Arrowhead markers
+  const defs = el('defs');
+  const makeMarker = (id, color) => {
+    const m = el('marker', {
+      id, viewBox: '0 0 10 10', refX: '8', refY: '5',
+      markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse',
+    });
+    m.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: color }));
+    return m;
+  };
+  defs.appendChild(makeMarker('arrow-load', dangerColor));
+  defs.appendChild(makeMarker('arrow-udl', mutedColor));
+  defs.appendChild(makeMarker('arrow-react', successColor));
+  svg.appendChild(defs);
+
+  // Uniform dead load (UDL) arrows
+  if (r.w > 0) {
+    const udlTopY = 58;
+    const udlBotY = beamY - beamH / 2 - 4;
+    svg.appendChild(el('line', {
+      x1: x0, y1: udlTopY, x2: x1, y2: udlTopY,
+      stroke: mutedColor, 'stroke-width': 1.5, opacity: 0.75,
+    }));
+    const count = 14;
+    for (let i = 0; i <= count; i++) {
+      const ax = x0 + (i / count) * spanW;
+      svg.appendChild(el('line', {
+        x1: ax.toFixed(1), y1: udlTopY, x2: ax.toFixed(1), y2: udlBotY,
+        stroke: mutedColor, 'stroke-width': 1, opacity: 0.65,
+        'marker-end': 'url(#arrow-udl)',
+      }));
+    }
+    const udlLabel = el('text', {
+      x: (x0 + x1) / 2, y: udlTopY - 6,
+      'text-anchor': 'middle', class: 'chart-label',
+    });
+    udlLabel.textContent = `UDL w = ${r.w} kN/m`;
+    svg.appendChild(udlLabel);
+  }
+
+  // Point (axle) load arrows with staggered labels to avoid collision
+  const sortedLoads = [...(r.pointLoads || [])].sort((a, b) => a.a - b.a);
+  let prevLabelX = -Infinity;
+  let staggerRow = 0;
+  for (const pl of sortedLoads) {
+    const px = sx(pl.a);
+    const topY = 30;
+    const botY = beamY - beamH / 2 - 4;
+    svg.appendChild(el('line', {
+      x1: px.toFixed(1), y1: topY, x2: px.toFixed(1), y2: botY,
+      stroke: dangerColor, 'stroke-width': 2.2,
+      'marker-end': 'url(#arrow-load)',
+    }));
+    if (px - prevLabelX < 88) {
+      staggerRow = (staggerRow + 1) % 2;
+    } else {
+      staggerRow = 0;
+    }
+    prevLabelX = px;
+    const lblY = staggerRow === 0 ? 18 : 30;
+    const clampedX = Math.max(x0 + 20, Math.min(x1 - 20, px));
+    const lbl = el('text', {
+      x: clampedX.toFixed(1), y: lblY,
+      'text-anchor': 'middle', class: 'chart-label',
+      fill: dangerColor, 'font-weight': '600',
+    });
+    lbl.textContent = `${pl.P} kN @ ${pl.a} m`;
+    svg.appendChild(lbl);
+  }
+
+  // Exaggerated deflected shape overlays (downward-negative -> plotted below beamY)
+  const scaleDefl = Math.max(r.maxDeflection || 0, r.liveLoadMaxDeflection || 0);
+  const maxVisualDefl = 44;
+  if (scaleDefl > 0 && r.xs && r.xs.length > 1) {
+    const buildCurve = (arr) => {
+      let d = '';
+      for (let i = 0; i < r.xs.length; i++) {
+        const px = sx(r.xs[i]);
+        const py = beamY + (-arr[i] / scaleDefl) * maxVisualDefl;
+        d += (i === 0 ? 'M' : 'L') + px.toFixed(1) + ',' + py.toFixed(1) + ' ';
+      }
+      return d;
+    };
+
+    const totalPath = buildCurve(r.deflection);
+    const areaPath = totalPath + `L${x1.toFixed(1)},${beamY} L${x0.toFixed(1)},${beamY} Z`;
+    svg.appendChild(el('path', { d: areaPath, fill: warnColor, opacity: 0.12 }));
+    svg.appendChild(el('path', {
+      d: totalPath, fill: 'none', stroke: warnColor, 'stroke-width': 2.4,
+      'stroke-dasharray': '6 3',
+    }));
+
+    if (r.liveDeflection && r.liveLoadMaxDeflection > 0) {
+      const livePath = buildCurve(r.liveDeflection);
+      svg.appendChild(el('path', {
+        d: livePath, fill: 'none', stroke: liveColor, 'stroke-width': 2.2,
+      }));
+    }
+
+    // Annotate peak total deflection
+    let peakIdx = 0;
+    let peakAbs = 0;
+    for (let i = 0; i < r.deflection.length; i++) {
+      if (Math.abs(r.deflection[i]) > peakAbs) {
+        peakAbs = Math.abs(r.deflection[i]);
+        peakIdx = i;
+      }
+    }
+    const peakX = sx(r.xs[peakIdx]);
+    const peakY = beamY + (-r.deflection[peakIdx] / scaleDefl) * maxVisualDefl;
+    svg.appendChild(el('circle', { cx: peakX.toFixed(1), cy: peakY.toFixed(1), r: 3.5, fill: warnColor }));
+    const peakLabel = el('text', {
+      x: Math.min(x1 - 10, Math.max(x0 + 10, peakX)),
+      y: Math.min(H - 28, peakY + 15),
+      'text-anchor': peakIdx > r.xs.length * 0.8 ? 'end' : 'middle',
+      class: 'chart-label', fill: warnColor, 'font-weight': '600',
+    });
+    peakLabel.textContent = `Max total: ${(r.maxDeflection * 1000).toFixed(1)} mm | Live: ${((r.liveLoadMaxDeflection ?? 0) * 1000).toFixed(1)} mm`;
+    svg.appendChild(peakLabel);
+  }
+
+  // Undeformed beam girder
+  svg.appendChild(el('rect', {
+    x: x0, y: beamY - beamH / 2, width: spanW, height: beamH,
+    rx: 2, fill: textColor, opacity: 0.88,
+  }));
+
+  // Supports and reaction arrows
+  if (r.supportType === 'cantilever') {
+    // Fixed wall at x0
+    const wallX = x0 - 16;
+    const wallTop = beamY - 38;
+    const wallH = 76;
+    svg.appendChild(el('rect', {
+      x: wallX, y: wallTop, width: 16, height: wallH,
+      fill: axisColor, opacity: 0.35, stroke: axisColor, 'stroke-width': 1.5,
+    }));
+    for (let hy = wallTop + 6; hy < wallTop + wallH; hy += 10) {
+      svg.appendChild(el('line', {
+        x1: wallX, y1: hy, x2: wallX + 16, y2: hy - 8,
+        stroke: axisColor, 'stroke-width': 1,
+      }));
+    }
+    // Free end marker
+    const freeLbl = el('text', {
+      x: x1 + 8, y: beamY + 4, class: 'chart-label',
+    });
+    freeLbl.textContent = 'Free';
+    svg.appendChild(freeLbl);
+
+    // Upward R_A reaction arrow
+    svg.appendChild(el('line', {
+      x1: x0, y1: beamY + 72, x2: x0, y2: beamY + 42,
+      stroke: successColor, 'stroke-width': 2.2,
+      'marker-end': 'url(#arrow-react)',
+    }));
+    const raLbl = el('text', {
+      x: x0 + 8, y: beamY + 70, class: 'chart-label', fill: successColor, 'font-weight': '600',
+    });
+    raLbl.textContent = `R_A = ${r.reactions.R_A.toFixed(1)} kN`;
+    svg.appendChild(raLbl);
+
+    // Curved fixed-end moment M_A arc at x0
+    svg.appendChild(el('path', {
+      d: `M ${x0 - 28} ${beamY - 24} A 26 26 0 0 0 ${x0 - 28} ${beamY + 24}`,
+      fill: 'none', stroke: successColor, 'stroke-width': 2,
+      'marker-start': 'url(#arrow-react)',
+    }));
+    const maLbl = el('text', {
+      x: x0 - 34, y: beamY + 4, 'text-anchor': 'end',
+      class: 'chart-label', fill: successColor, 'font-weight': '600',
+    });
+    maLbl.textContent = `M_A=${r.reactions.M_A.toFixed(0)}`;
+    svg.appendChild(maLbl);
+    const maUnit = el('text', {
+      x: x0 - 34, y: beamY + 16, 'text-anchor': 'end',
+      class: 'chart-label', fill: successColor,
+    });
+    maUnit.textContent = 'kN-m';
+    svg.appendChild(maUnit);
+  } else {
+    // Left pinned support
+    const pinTop = beamY + beamH / 2;
+    const pinBot = pinTop + 20;
+    svg.appendChild(el('polygon', {
+      points: `${x0},${pinTop} ${x0 - 13},${pinBot} ${x0 + 13},${pinBot}`,
+      fill: 'none', stroke: textColor, 'stroke-width': 2,
+    }));
+    svg.appendChild(el('line', {
+      x1: x0 - 18, y1: pinBot, x2: x0 + 18, y2: pinBot,
+      stroke: axisColor, 'stroke-width': 1.5,
+    }));
+
+    // Right roller support
+    svg.appendChild(el('polygon', {
+      points: `${x1},${pinTop} ${x1 - 13},${pinBot - 5} ${x1 + 13},${pinBot - 5}`,
+      fill: 'none', stroke: textColor, 'stroke-width': 2,
+    }));
+    svg.appendChild(el('circle', { cx: x1 - 6, cy: pinBot - 1, r: 3.2, fill: 'none', stroke: textColor, 'stroke-width': 1.5 }));
+    svg.appendChild(el('circle', { cx: x1 + 6, cy: pinBot - 1, r: 3.2, fill: 'none', stroke: textColor, 'stroke-width': 1.5 }));
+    svg.appendChild(el('line', {
+      x1: x1 - 18, y1: pinBot + 3, x2: x1 + 18, y2: pinBot + 3,
+      stroke: axisColor, 'stroke-width': 1.5,
+    }));
+
+    // Upward reactions R_A and R_B
+    const reactY1 = pinBot + 36;
+    const reactY2 = pinBot + 8;
+    svg.appendChild(el('line', {
+      x1: x0, y1: reactY1, x2: x0, y2: reactY2,
+      stroke: successColor, 'stroke-width': 2.2,
+      'marker-end': 'url(#arrow-react)',
+    }));
+    const raLbl = el('text', {
+      x: x0, y: reactY1 + 14, 'text-anchor': 'middle',
+      class: 'chart-label', fill: successColor, 'font-weight': '600',
+    });
+    raLbl.textContent = `R_A = ${r.reactions.R_A.toFixed(1)} kN`;
+    svg.appendChild(raLbl);
+
+    svg.appendChild(el('line', {
+      x1: x1, y1: reactY1, x2: x1, y2: reactY2,
+      stroke: successColor, 'stroke-width': 2.2,
+      'marker-end': 'url(#arrow-react)',
+    }));
+    const rbLbl = el('text', {
+      x: x1, y: reactY1 + 14, 'text-anchor': 'middle',
+      class: 'chart-label', fill: successColor, 'font-weight': '600',
+    });
+    rbLbl.textContent = `R_B = ${r.reactions.R_B.toFixed(1)} kN`;
+    svg.appendChild(rbLbl);
+  }
+
+  // Span dimension line at bottom
+  const dimY = H - 10;
+  svg.appendChild(el('line', {
+    x1: x0, y1: dimY, x2: x1, y2: dimY,
+    stroke: axisColor, 'stroke-width': 1, 'stroke-dasharray': '3 3',
+  }));
+  const spanLbl = el('text', {
+    x: (x0 + x1) / 2, y: dimY - 4, 'text-anchor': 'middle', class: 'chart-label',
+  });
+  spanLbl.textContent = `Span L = ${r.L} m (${r.supportType === 'cantilever' ? 'Cantilever' : 'Simply Supported'})`;
+  svg.appendChild(spanLbl);
+}
+
+/**
+ * Draw a standard line chart with 1-point safety and interactive hover crosshair.
  */
 function drawLineChart(selector, xs, ys, options = {}) {
   const svg = $(selector);
@@ -868,8 +1266,13 @@ function drawLineChart(selector, xs, ys, options = {}) {
   const cw = W - pad.left - pad.right;
   const ch = H - pad.top - pad.bottom;
 
-  const xMin = Math.min(...xs);
-  const xMax = Math.max(...xs);
+  let xMin = Math.min(...xs);
+  let xMax = Math.max(...xs);
+  if (xMax === xMin) {
+    xMin = xMin - 1;
+    xMax = xMax + 1;
+  }
+
   let yMin = Math.min(...ys);
   let yMax = Math.max(...ys);
 
@@ -879,6 +1282,7 @@ function drawLineChart(selector, xs, ys, options = {}) {
   }
   if (options.thresholdY !== undefined) {
     yMax = Math.max(yMax, options.thresholdY * 1.1);
+    yMin = Math.min(yMin, 0);
   }
 
   const yRange = yMax - yMin || 1;
@@ -889,9 +1293,7 @@ function drawLineChart(selector, xs, ys, options = {}) {
   const scaleY = (y) => pad.top + ch - ((y - yMin) / (yMax - yMin || 1)) * ch;
 
   const color = options.color || cssVar('--accent');
-  const gridColor = cssVar('--chart-grid');
   const axisColor = cssVar('--chart-axis');
-  const labelColor = cssVar('--text-secondary');
 
   // Grid lines
   for (let i = 0; i <= 4; i++) {
@@ -933,21 +1335,35 @@ function drawLineChart(selector, xs, ys, options = {}) {
     }
   }
 
-  // Build path
-  let pathD = '';
-  for (let i = 0; i < xs.length; i++) {
-    const px = scaleX(xs[i]);
-    const py = scaleY(ys[i]);
-    pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
-  }
+  // Single-point fallback (e.g., Year 1 fatigue failure)
+  if (xs.length === 1) {
+    const px = scaleX(xs[0]);
+    const py = scaleY(ys[0]);
+    svg.appendChild(el('line', {
+      x1: px, y1: H - pad.bottom, x2: px, y2: py,
+      stroke: color, 'stroke-width': 2, 'stroke-dasharray': '4 2', opacity: 0.7,
+    }));
+    svg.appendChild(el('circle', { cx: px, cy: py, r: 5, fill: color, stroke: '#fff', 'stroke-width': 1.5 }));
+    const ptLbl = el('text', { x: px, y: Math.max(pad.top + 12, py - 10), 'text-anchor': 'middle', class: 'chart-label', fill: color });
+    ptLbl.textContent = `(${formatNum(xs[0])}, ${formatNum(ys[0])})`;
+    svg.appendChild(ptLbl);
+  } else {
+    // Build path
+    let pathD = '';
+    for (let i = 0; i < xs.length; i++) {
+      const px = scaleX(xs[i]);
+      const py = scaleY(ys[i]);
+      pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+    }
 
-  // Fill area
-  if (options.fillArea) {
-    const areaD = pathD + `L${scaleX(xs[xs.length - 1]).toFixed(2)},${(H - pad.bottom).toFixed(2)} L${scaleX(xs[0]).toFixed(2)},${(H - pad.bottom).toFixed(2)} Z`;
-    svg.appendChild(el('path', { d: areaD, class: 'chart-area' }));
-  }
+    // Fill area
+    if (options.fillArea) {
+      const areaD = pathD + `L${scaleX(xs[xs.length - 1]).toFixed(2)},${(H - pad.bottom).toFixed(2)} L${scaleX(xs[0]).toFixed(2)},${(H - pad.bottom).toFixed(2)} Z`;
+      svg.appendChild(el('path', { d: areaD, class: 'chart-area' }));
+    }
 
-  svg.appendChild(el('path', { d: pathD, class: 'chart-line', stroke: color }));
+    svg.appendChild(el('path', { d: pathD, class: 'chart-line', stroke: color }));
+  }
 
   // Axis labels
   if (options.xLabel) {
@@ -963,10 +1379,70 @@ function drawLineChart(selector, xs, ys, options = {}) {
     label.textContent = options.yLabel;
     svg.appendChild(label);
   }
+
+  // Interactive hover crosshair + tooltip
+  const hoverGroup = el('g', { style: 'display:none; pointer-events:none;' });
+  const hoverLine = el('line', { x1: 0, y1: pad.top, x2: 0, y2: H - pad.bottom, class: 'chart-crosshair' });
+  const hoverDot = el('circle', { cx: 0, cy: 0, r: 4, fill: color, stroke: '#fff', 'stroke-width': 1.5 });
+  const tipBg = el('rect', { x: 0, y: 0, width: 132, height: 24, rx: 4, class: 'chart-tooltip-bg' });
+  const tipText = el('text', { x: 0, y: 0, class: 'chart-tooltip-text' });
+  hoverGroup.appendChild(hoverLine);
+  hoverGroup.appendChild(hoverDot);
+  hoverGroup.appendChild(tipBg);
+  hoverGroup.appendChild(tipText);
+  svg.appendChild(hoverGroup);
+
+  const hitRect = el('rect', {
+    x: pad.left, y: pad.top, width: cw, height: ch,
+    fill: 'transparent', style: 'cursor: crosshair;',
+  });
+  hitRect.addEventListener('mousemove', (e) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+    const targetX = xMin + ((svgX - pad.left) / cw) * (xMax - xMin);
+
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < xs.length; i++) {
+      const dist = Math.abs(xs[i] - targetX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+
+    const px = scaleX(xs[bestIdx]);
+    const py = scaleY(ys[bestIdx]);
+    hoverLine.setAttribute('x1', px.toFixed(1));
+    hoverLine.setAttribute('x2', px.toFixed(1));
+    hoverDot.setAttribute('cx', px.toFixed(1));
+    hoverDot.setAttribute('cy', py.toFixed(1));
+
+    const labelStr = `${formatNum(xs[bestIdx])}, ${formatNum(ys[bestIdx])}`;
+    tipText.textContent = labelStr;
+    const boxW = Math.max(96, labelStr.length * 7 + 16);
+    const boxH = 22;
+    const tx = px + 10 + boxW > W - pad.right ? px - 10 - boxW : px + 10;
+    const ty = Math.max(pad.top + 2, Math.min(H - pad.bottom - boxH - 2, py - boxH / 2));
+
+    tipBg.setAttribute('x', tx.toFixed(1));
+    tipBg.setAttribute('y', ty.toFixed(1));
+    tipBg.setAttribute('width', boxW.toFixed(0));
+    tipBg.setAttribute('height', boxH);
+    tipText.setAttribute('x', (tx + 8).toFixed(1));
+    tipText.setAttribute('y', (ty + 15).toFixed(1));
+    hoverGroup.style.display = '';
+  });
+  hitRect.addEventListener('mouseleave', () => {
+    hoverGroup.style.display = 'none';
+  });
+  svg.appendChild(hitRect);
 }
 
 /**
- * Draw a log-log chart for S-N curves.
+ * Draw a log-log chart for S-N curves with CAFL threshold, Infinite Life Region,
+ * and active operating stress range marker.
  */
 function drawLogLogChart(selector, data, options = {}) {
   const svg = $(selector);
@@ -976,7 +1452,7 @@ function drawLogLogChart(selector, data, options = {}) {
   const vb = svg.viewBox.baseVal;
   const W = vb.width;
   const H = vb.height;
-  const pad = { top: 20, right: 20, bottom: 36, left: 64 };
+  const pad = { top: 22, right: 24, bottom: 36, left: 64 };
   const cw = W - pad.left - pad.right;
   const ch = H - pad.top - pad.bottom;
 
@@ -990,16 +1466,58 @@ function drawLogLogChart(selector, data, options = {}) {
   const logX = validData.map((d) => Math.log10(d.deltaSigma));
   const logY = validData.map((d) => Math.log10(d.N));
 
-  const xMin = Math.min(...logX);
-  const xMax = Math.max(...logX);
-  const yMin = Math.min(...logY);
-  const yMax = Math.max(...logY);
+  let xMin = Math.min(...logX);
+  let xMax = Math.max(...logX);
+  let yMin = Math.min(...logY);
+  let yMax = Math.max(...logY);
+
+  let logThreshold = null;
+  let logNAtThreshold = null;
+  if (options.threshold && options.threshold > 0) {
+    logThreshold = Math.log10(options.threshold);
+    xMin = Math.min(xMin, logThreshold - 0.15);
+    xMax = Math.max(xMax, logThreshold + 0.15);
+    if (options.A && options.m) {
+      logNAtThreshold = Math.log10(options.A / Math.pow(options.threshold, options.m));
+      yMax = Math.max(yMax, logNAtThreshold + 0.1);
+    }
+  }
+
+  if (options.operatingStress && options.operatingStress > 0) {
+    const logOpX = Math.log10(options.operatingStress);
+    xMin = Math.min(xMin, logOpX - 0.08);
+    xMax = Math.max(xMax, logOpX + 0.08);
+    if (options.operatingN && Number.isFinite(options.operatingN) && options.operatingN > 0) {
+      const logOpY = Math.log10(options.operatingN);
+      yMin = Math.min(yMin, logOpY - 0.1);
+      yMax = Math.max(yMax, logOpY + 0.1);
+    }
+  }
 
   const scaleX = (v) => pad.left + ((v - xMin) / (xMax - xMin || 1)) * cw;
   const scaleY = (v) => pad.top + ch - ((v - yMin) / (yMax - yMin || 1)) * ch;
 
-  const gridColor = cssVar('--chart-grid');
-  const labelColor = cssVar('--text-secondary');
+  // Shaded Infinite Life Region left of CAFL
+  if (logThreshold !== null) {
+    const tx = scaleX(logThreshold);
+    const regionW = Math.max(0, tx - pad.left);
+    if (regionW > 0) {
+      svg.appendChild(el('rect', {
+        x: pad.left, y: pad.top, width: regionW.toFixed(2), height: ch,
+        fill: cssVar('--success'), opacity: 0.10,
+      }));
+      const regionLbl = el('text', {
+        x: (pad.left + regionW / 2).toFixed(1),
+        y: pad.top + ch - 12,
+        'text-anchor': 'middle',
+        class: 'chart-label',
+        fill: cssVar('--success'),
+        'font-weight': '600',
+      });
+      regionLbl.textContent = regionW > 110 ? 'Infinite Life Region' : 'Infinite Life';
+      svg.appendChild(regionLbl);
+    }
+  }
 
   // Grid
   for (let i = 0; i <= 4; i++) {
@@ -1023,24 +1541,37 @@ function drawLogLogChart(selector, data, options = {}) {
   svg.appendChild(el('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: H - pad.bottom, class: 'chart-axis' }));
   svg.appendChild(el('line', { x1: pad.left, y1: H - pad.bottom, x2: W - pad.right, y2: H - pad.bottom, class: 'chart-axis' }));
 
-  // Threshold line
-  if (options.threshold) {
-    const logThreshold = Math.log10(options.threshold);
-    if (logThreshold >= xMin && logThreshold <= xMax) {
-      const tx = scaleX(logThreshold);
-      svg.appendChild(el('line', { x1: tx, y1: pad.top, x2: tx, y2: H - pad.bottom, class: 'chart-threshold' }));
-      const label = el('text', { x: tx + 4, y: pad.top + 12, class: 'chart-label', fill: cssVar('--danger') });
-      label.textContent = `Threshold ${options.threshold} MPa`;
-      svg.appendChild(label);
+  // Vertical CAFL threshold line
+  if (logThreshold !== null) {
+    const tx = scaleX(logThreshold);
+    svg.appendChild(el('line', { x1: tx, y1: pad.top, x2: tx, y2: H - pad.bottom, class: 'chart-threshold' }));
+    const label = el('text', { x: tx + 6, y: pad.top + 12, class: 'chart-label', fill: cssVar('--danger'), 'font-weight': '600' });
+    label.textContent = `CAFL ${options.threshold} MPa`;
+    svg.appendChild(label);
+
+    // Horizontal constant-amplitude endurance plateau extending left from CAFL
+    if (logNAtThreshold !== null) {
+      const pyPlateau = scaleY(logNAtThreshold);
+      svg.appendChild(el('line', {
+        x1: pad.left, y1: pyPlateau.toFixed(2), x2: tx.toFixed(2), y2: pyPlateau.toFixed(2),
+        stroke: cssVar('--success'), 'stroke-width': 2, 'stroke-dasharray': '5 3',
+      }));
     }
   }
 
-  // Data path
+  // Data path (starting at exact CAFL knee when available)
   let pathD = '';
-  for (let i = 0; i < validData.length; i++) {
-    const px = scaleX(logX[i]);
-    const py = scaleY(logY[i]);
-    pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+  if (logThreshold !== null && logNAtThreshold !== null) {
+    pathD = `M${scaleX(logThreshold).toFixed(2)},${scaleY(logNAtThreshold).toFixed(2)} `;
+    for (let i = 0; i < validData.length; i++) {
+      pathD += `L${scaleX(logX[i]).toFixed(2)},${scaleY(logY[i]).toFixed(2)} `;
+    }
+  } else {
+    for (let i = 0; i < validData.length; i++) {
+      const px = scaleX(logX[i]);
+      const py = scaleY(logY[i]);
+      pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+    }
   }
   svg.appendChild(el('path', { d: pathD, class: 'chart-line' }));
 
@@ -1049,6 +1580,37 @@ function drawLogLogChart(selector, data, options = {}) {
     svg.appendChild(el('circle', {
       cx: scaleX(logX[i]), cy: scaleY(logY[i]), r: 3, class: 'chart-dot',
     }));
+  }
+
+  // Active operating stress range marker
+  if (options.operatingStress && options.operatingStress > 0) {
+    const opX = scaleX(Math.log10(options.operatingStress));
+    const isFiniteLife = options.operatingN && Number.isFinite(options.operatingN) && options.operatingN > 0;
+    const opY = isFiniteLife
+      ? scaleY(Math.log10(options.operatingN))
+      : (logNAtThreshold !== null ? scaleY(logNAtThreshold) : pad.top + ch * 0.35);
+    const opColor = isFiniteLife ? cssVar('--warning') : cssVar('--success');
+
+    svg.appendChild(el('line', {
+      x1: opX.toFixed(2), y1: opY.toFixed(2), x2: opX.toFixed(2), y2: H - pad.bottom,
+      stroke: opColor, 'stroke-width': 1.2, 'stroke-dasharray': '3 3', opacity: 0.75,
+    }));
+    svg.appendChild(el('circle', {
+      cx: opX.toFixed(2), cy: opY.toFixed(2), r: 6,
+      fill: opColor, stroke: '#fff', 'stroke-width': 2,
+    }));
+    const anchor = opX > W - pad.right - 140 ? 'end' : 'start';
+    const dx = anchor === 'end' ? -10 : 10;
+    const opText = el('text', {
+      x: (opX + dx).toFixed(1),
+      y: Math.max(pad.top + 26, opY - 8).toFixed(1),
+      'text-anchor': anchor,
+      class: 'chart-label',
+      fill: opColor,
+      'font-weight': '600',
+    });
+    opText.textContent = options.operatingLabel || `${options.operatingStress.toFixed(1)} MPa`;
+    svg.appendChild(opText);
   }
 
   // Labels
@@ -1148,27 +1710,31 @@ function drawVerticalBars(svg, data, W, H, options) {
 }
 
 function drawHorizontalBars(svg, data, W, H, options) {
-  const pad = { top: 10, right: 40, bottom: 10, left: 120 };
+  const rowHeight = 24;
+  const dynamicH = Math.max(180, data.length * rowHeight + 24);
+  svg.setAttribute('viewBox', `0 0 ${W} ${dynamicH}`);
+
+  const pad = { top: 12, right: 48, bottom: 12, left: 150 };
   const cw = W - pad.left - pad.right;
-  const ch = H - pad.top - pad.bottom;
+  const ch = dynamicH - pad.top - pad.bottom;
 
   const maxVal = Math.max(...data.map((d) => d.value), 0.01);
   const barH = ch / data.length;
 
   data.forEach((d, i) => {
     const barW = (d.value / maxVal) * cw;
-    const y = pad.top + i * barH + barH * 0.15;
+    const y = pad.top + i * barH + barH * 0.16;
 
     svg.appendChild(el('rect', {
       x: pad.left, y: y.toFixed(2),
-      width: barW.toFixed(2), height: (barH * 0.7).toFixed(2),
+      width: barW.toFixed(2), height: (barH * 0.68).toFixed(2),
       fill: d.color || cssVar('--accent'),
       rx: 3,
     }));
 
     // Label
     const label = el('text', {
-      x: pad.left - 6, y: (y + barH * 0.35 + 4).toFixed(2),
+      x: pad.left - 8, y: (y + barH * 0.34 + 4).toFixed(2),
       'text-anchor': 'end', class: 'chart-label',
     });
     label.textContent = d.label;
@@ -1176,7 +1742,7 @@ function drawHorizontalBars(svg, data, W, H, options) {
 
     // Value
     const valLabel = el('text', {
-      x: (pad.left + barW + 4).toFixed(2), y: (y + barH * 0.35 + 4).toFixed(2),
+      x: (pad.left + barW + 6).toFixed(2), y: (y + barH * 0.34 + 4).toFixed(2),
       class: 'chart-label',
     });
     valLabel.textContent = formatNum(d.value);
@@ -1233,20 +1799,46 @@ function drawAccelChart(selector, distance, accel, potholes) {
   svg.appendChild(el('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: H - pad.bottom, class: 'chart-axis' }));
   svg.appendChild(el('line', { x1: pad.left, y1: H - pad.bottom, x2: W - pad.right, y2: H - pad.bottom, class: 'chart-axis' }));
 
-  // Acceleration trace (downsample for performance)
-  const step = Math.max(1, Math.floor(distance.length / 600));
+  // Acceleration trace using min-max bucket decimation so sharp spikes are never missed
   let pathD = '';
-  for (let i = 0; i < distance.length; i += step) {
-    const px = scaleX(distance[i]);
-    const py = scaleY(accel[i]);
-    pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+  const nPts = distance.length;
+  if (nPts <= 600) {
+    for (let i = 0; i < nPts; i++) {
+      const px = scaleX(distance[i]);
+      const py = scaleY(accel[i]);
+      pathD += (i === 0 ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+    }
+  } else {
+    const buckets = 300;
+    let first = true;
+    for (let b = 0; b < buckets; b++) {
+      const start = Math.floor((b * nPts) / buckets);
+      const end = Math.min(nPts, Math.floor(((b + 1) * nPts) / buckets));
+      if (start >= end) continue;
+      let minIdx = start;
+      let maxIdx = start;
+      for (let i = start + 1; i < end; i++) {
+        if (accel[i] < accel[minIdx]) minIdx = i;
+        if (accel[i] > accel[maxIdx]) maxIdx = i;
+      }
+      const idxs = minIdx === maxIdx ? [minIdx] : (minIdx < maxIdx ? [minIdx, maxIdx] : [maxIdx, minIdx]);
+      for (const idx of idxs) {
+        const px = scaleX(distance[idx]);
+        const py = scaleY(accel[idx]);
+        pathD += (first ? 'M' : 'L') + px.toFixed(2) + ',' + py.toFixed(2) + ' ';
+        first = false;
+      }
+    }
   }
   svg.appendChild(el('path', { d: pathD, class: 'chart-line', stroke: cssVar('--accent'), 'stroke-width': 1 }));
 
-  // Pothole markers
+  // Pothole markers placed on actual accel[p.peakIdx]
   for (const p of potholes) {
     const px = scaleX(p.distance);
-    const py = scaleY(1.0 + p.peakG);
+    const actualAccel = (p.peakIdx !== undefined && accel[p.peakIdx] !== undefined)
+      ? accel[p.peakIdx]
+      : (1.0 + p.peakG);
+    const py = scaleY(actualAccel);
     const dotClass = p.severity === 'Severe' ? 'chart-dot-severe' : p.severity === 'Moderate' ? 'chart-dot-moderate' : 'chart-dot-low';
 
     // Vertical marker line
@@ -1313,9 +1905,14 @@ function formatSci(v) {
 
 function showError(containerId, message) {
   const container = document.getElementById(containerId);
-  if (container) {
-    container.innerHTML = `<div class="result-item"><div class="result-label">Error</div><div class="result-value result-fail" style="font-size:14px">${message}</div></div>`;
-  }
+  if (!container) return;
+  container.innerHTML = '';
+  const item = h('div', { className: 'result-item' });
+  item.appendChild(h('div', { className: 'result-label' }, 'Error'));
+  const val = h('div', { className: 'result-value result-fail' }, String(message));
+  val.style.fontSize = '14px';
+  item.appendChild(val);
+  container.appendChild(item);
 }
 
 function renderAllCharts() {
@@ -1399,9 +1996,9 @@ function initDemo() {
     }
   });
 
-  // Close on overlay click
-  $('#demo-overlay').addEventListener('click', (e) => {
-    if (e.target === $('#demo-overlay')) {
+  // Close on Escape key
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
       $('#demo-overlay').classList.add('hidden');
     }
   });

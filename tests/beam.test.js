@@ -388,6 +388,18 @@ describe('Beam: Cantilever with UDL', () => {
     const expected = (config.w * config.L * config.L) / 2;
     approxEqual(result.maxMoment, expected, 1e-6);
   });
+
+  test('cantilever deflection is downward-negative for x > 0 (matches simply-supported sign)', () => {
+    assert.equal(result.deflection[0], 0);
+    for (let i = 1; i < result.deflection.length; i++) {
+      assert.ok(result.deflection[i] < 0, `Expected negative deflection at i=${i}, got ${result.deflection[i]}`);
+    }
+  });
+
+  test('cantilever uses AASHTO L/300 live-load deflection limit', () => {
+    approxEqual(result.deflectionLimit, config.L / 300, 1e-10);
+    assert.equal(result.deflectionLimitLabel, 'L/300');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -439,6 +451,13 @@ describe('Beam: Cantilever with point load at free end', () => {
   test('shear is constant at -P along entire beam', () => {
     for (let i = 0; i < result.shear.length - 1; i++) {
       approxEqual(result.shear[i], -50, 1e-6);
+    }
+  });
+
+  test('cantilever point-load deflection is downward-negative for x > 0', () => {
+    assert.equal(result.deflection[0], 0);
+    for (let i = 1; i < result.deflection.length; i++) {
+      assert.ok(result.deflection[i] < 0, `Expected negative deflection at i=${i}, got ${result.deflection[i]}`);
     }
   });
 });
@@ -675,6 +694,20 @@ describe('Beam: Natural frequency', () => {
     assert.ok(result.f1 > 1.7 && result.f1 < 1.9,
       `f1 ${result.f1} Hz outside expected 1.7-1.9 Hz band for the default bridge`);
   });
+
+  test('cantilever first mode f1 uses beta1*L = 1.87510407 (~2.81x lower than simply-supported)', () => {
+    const common = {
+      L: 10, w: 10, pointLoads: [], E: 200e6, I: 0.01, c: 0.3, mBar: 2000, samples: 20,
+    };
+    const ss = solveBeam({ ...common, supportType: 'simply-supported' });
+    const cant = solveBeam({ ...common, supportType: 'cantilever' });
+    const beta1L = 1.87510407;
+    const expectedCant = ((beta1L * beta1L) / (2 * Math.PI * common.L * common.L)) *
+      Math.sqrt((common.E * 1000 * common.I) / common.mBar);
+    approxEqual(cant.f1, expectedCant, 1e-8);
+    // Ratio of simply-supported to cantilever mode-1 frequency is pi^2 / 1.87510407^2 ~ 2.8067
+    approxEqual(ss.f1 / cant.f1, (Math.PI * Math.PI) / (beta1L * beta1L), 1e-6);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -756,5 +789,22 @@ describe('Beam: Flexural stress sigma = M*c/I', () => {
     const r1 = solveBeam({ ...base, I: 0.005 });
     const r2 = solveBeam({ ...base, I: 0.01 });
     approxEqual(r2.maxStress / r1.maxStress, 0.5, 1e-10);
+  });
+
+  test('liveLoadMaxStress excludes dead load w for cyclic fatigue handoff', () => {
+    const deadOnly = solveBeam({
+      supportType: 'simply-supported', L: 20, w: 40,
+      pointLoads: [], E: 200e6, I: 0.05, c: 0.5, samples: 100,
+    });
+    assert.equal(deadOnly.liveLoadMaxStress, 0);
+    assert.ok(deadOnly.maxStress > 0);
+
+    const combined = solveBeam({
+      supportType: 'simply-supported', L: 20, w: 40,
+      pointLoads: [{ P: 100, a: 10 }], E: 200e6, I: 0.05, c: 0.5, samples: 100,
+    });
+    const expectedLiveStress = ((100 * 20) / 4) * (0.5 / 0.05);
+    approxEqual(combined.liveLoadMaxStress, expectedLiveStress, 1e-6);
+    assert.ok(combined.liveLoadMaxStress < combined.maxStress);
   });
 });

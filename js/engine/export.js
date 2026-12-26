@@ -12,6 +12,7 @@
  * Export beam analysis results to CSV.
  */
 export function beamToCSV(result) {
+  const limitLabel = result.deflectionLimitLabel || (result.supportType === 'cantilever' ? 'L/300' : 'L/800');
   const lines = [];
   lines.push('# BridgePulse Beam Analysis Export');
   lines.push(`# Support Type,${result.supportType}`);
@@ -19,11 +20,12 @@ export function beamToCSV(result) {
   lines.push(`# Uniform Load w (kN/m),${result.w}`);
   lines.push(`# Max Moment (kN-m),${result.maxMoment.toFixed(4)}`);
   lines.push(`# Max Shear (kN),${result.maxShear.toFixed(4)}`);
-  lines.push(`# Max Stress (kN/m^2),${result.maxStress.toFixed(4)}`);
+  lines.push(`# Max Stress Total (kN/m^2),${result.maxStress.toFixed(4)}`);
+  lines.push(`# Max Stress Live Load (kN/m^2),${(result.liveLoadMaxStress ?? 0).toFixed(4)}`);
   lines.push(`# Max Deflection Total (m),${result.maxDeflection.toFixed(6)}`);
   lines.push(`# Max Deflection Live Load (m),${(result.liveLoadMaxDeflection ?? 0).toFixed(6)}`);
-  lines.push(`# AASHTO L/800 Live Load Limit (m),${result.deflectionLimit.toFixed(6)}`);
-  lines.push(`# AASHTO L/800 Live Load Pass,${result.deflectionPass}`);
+  lines.push(`# AASHTO ${limitLabel} Live Load Limit (m),${result.deflectionLimit.toFixed(6)}`);
+  lines.push(`# AASHTO ${limitLabel} Live Load Pass,${result.deflectionPass}`);
   if (result.f1) lines.push(`# Natural Frequency f1 (Hz),${result.f1.toFixed(4)}`);
   lines.push('');
   lines.push('x_m,shear_kN,moment_kNm,stress_kNm2,deflection_m');
@@ -192,7 +194,7 @@ ${beamResult ? `
   <tr><td>Max Flexural Stress</td><td>${(beamResult.maxStress / 1000).toFixed(2)} MPa</td><td></td></tr>
   <tr><td>Max Deflection (Total)</td><td>${(beamResult.maxDeflection * 1000).toFixed(2)} mm</td><td></td></tr>
   <tr><td>Max Deflection (Live Load)</td><td>${((beamResult.liveLoadMaxDeflection ?? 0) * 1000).toFixed(2)} mm</td><td></td></tr>
-  <tr><td>AASHTO L/800 (Live Load) Limit</td><td>${(beamResult.deflectionLimit * 1000).toFixed(2)} mm</td><td class="${beamResult.deflectionPass ? 'pass' : 'fail'}">${beamResult.deflectionPass ? 'PASS' : 'FAIL'}</td></tr>
+  <tr><td>AASHTO ${beamResult.deflectionLimitLabel || (beamResult.supportType === 'cantilever' ? 'L/300' : 'L/800')} (Live Load) Limit</td><td>${(beamResult.deflectionLimit * 1000).toFixed(2)} mm</td><td class="${beamResult.deflectionPass ? 'pass' : 'fail'}">${beamResult.deflectionPass ? 'PASS' : 'FAIL'}</td></tr>
   ${beamResult.f1 ? `<tr><td>Fundamental Frequency</td><td>${beamResult.f1.toFixed(3)} Hz</td><td></td></tr>` : ''}
 </table>
 ` : ''}

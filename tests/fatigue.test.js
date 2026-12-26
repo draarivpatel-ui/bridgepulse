@@ -425,11 +425,16 @@ describe('remainingLife', () => {
     }
   });
 
-  test('already failed (D>=1) returns 0 years', () => {
-    const result = remainingLife(spectrum, 'C', 1.5, 0);
-    // When currentDamage >= 1, the while loop doesn't execute
-    // yearsRemaining should be 0 or the function should handle it
-    assert.ok(result.projectedDamage >= 1);
+  test('already failed (D>=1) returns 0 years even when annual damage is 0', () => {
+    const rActive = remainingLife(spectrum, 'C', 1.5, 0);
+    assert.equal(rActive.yearsRemaining, 0);
+    assert.equal(rActive.failed, true);
+    assert.ok(rActive.projectedDamage >= 1);
+
+    // Regression: below-threshold or empty spectrum must NOT return Infinity if D0 >= 1.0
+    const rBelow = remainingLife([{ n: 1e6, deltaSigma: 10 }], 'A', 1.0, 0);
+    assert.equal(rBelow.yearsRemaining, 0);
+    assert.equal(rBelow.failed, true);
   });
 
   test('respects maxYears cap', () => {
@@ -542,6 +547,18 @@ describe('syntheticTrafficSpectrum', () => {
   test('zero ADTT gives empty spectrum', () => {
     const spectrum = syntheticTrafficSpectrum(0, 'C', 42, 10);
     assert.equal(spectrum.length, 0);
+  });
+
+  test('high ADTT annual spectrum scales exact total cycles without UI freeze', () => {
+    const adtt = 18500;
+    const days = 365;
+    const expectedTotal = adtt * days;
+    const t0 = performance.now();
+    const spectrum = syntheticTrafficSpectrum(adtt, 'D', 42, days);
+    const elapsed = performance.now() - t0;
+    const total = spectrum.reduce((sum, s) => sum + s.n, 0);
+    assert.equal(total, expectedTotal);
+    assert.ok(elapsed < 50, `Expected bounded sampling < 50ms, took ${elapsed.toFixed(1)}ms`);
   });
 });
 

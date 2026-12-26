@@ -449,6 +449,23 @@ describe('generateInspectionReport', () => {
     assert.ok(html.includes('Max Deflection (Live Load)'));
   });
 
+  test('cantilever report and CSV use AASHTO L/300 label', () => {
+    const cantResult = solveBeam({
+      supportType: 'cantilever', L: 10, w: 15,
+      pointLoads: [{ P: 50, a: 10 }], E: 200e6, I: 0.01, c: 0.3, mBar: 3000, samples: 50,
+    });
+    const html = generateInspectionReport({
+      preset: null,
+      beamResult: cantResult,
+      fatigueResult: null,
+      pavementResult: null,
+      optimizerResult: null,
+    });
+    assert.ok(html.includes('AASHTO L/300 (Live Load)'));
+    const csv = beamToCSV(cantResult);
+    assert.ok(csv.includes('AASHTO L/300 Live Load Limit'));
+  });
+
   test('is deterministic with same input', () => {
     const html1 = generateInspectionReport(fullData);
     const html2 = generateInspectionReport(fullData);
@@ -626,5 +643,20 @@ describe('Presets: Engine integration', () => {
     const result = solveBeam({ ...preset.beam, samples: 50 });
     assert.ok(result.f1 > 1.7 && result.f1 < 1.9,
       `f1 ${result.f1} Hz outside expected 1.7-1.9 Hz band`);
+  });
+
+  test('all 4 presets have current total cumulative damage < 1.0 (not falsely exhausted)', () => {
+    for (const preset of PRESET_LIST) {
+      const spectrum = syntheticTrafficSpectrum(
+        preset.fatigue.adtt,
+        preset.fatigue.category,
+        42,
+        365
+      );
+      const damage = minerDamage(spectrum, preset.fatigue.category);
+      const totalDamage = preset.fatigue.currentDamage + damage.D;
+      assert.ok(totalDamage < 1.0,
+        `${preset.id}: totalDamage ${totalDamage.toFixed(4)} >= 1.0`);
+    }
   });
 });

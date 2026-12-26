@@ -202,8 +202,8 @@ let dashFound = false;
 for (const docFile of docFiles) {
   try {
     const content = readFileSync(join(ROOT, docFile), 'utf-8');
-    const emDashCount = (content.match(/\u2014/g) || []).length; // —
-    const enDashCount = (content.match(/\u2013/g) || []).length; // –
+    const emDashCount = (content.match(/\u2014/g) || []).length; // em dash
+    const enDashCount = (content.match(/\u2013/g) || []).length; // en dash
     if (emDashCount > 0 || enDashCount > 0) {
       fail(`${docFile}: found ${emDashCount} em dashes and ${enDashCount} en dashes`);
       dashFound = true;
@@ -245,6 +245,7 @@ const requiredFiles = [
   'index.html',
   'styles.css',
   'package.json',
+  'LICENSE',
   'js/app.js',
   'js/engine/beam.js',
   'js/engine/fatigue.js',

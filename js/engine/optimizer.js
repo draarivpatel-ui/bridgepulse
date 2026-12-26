@@ -40,19 +40,30 @@
 export function benefitCostRatio(asset, weights = {}) {
   const { risk = 1.0, safety = 1.0, delay = 0.5 } = weights;
 
+  // Guard against NaN or non-finite inputs
+  const riskScore = Number.isFinite(asset.riskScore) ? asset.riskScore : 0;
+  const lifeExtension = Number.isFinite(asset.lifeExtension) ? asset.lifeExtension : 0;
+  const safetyImprovement = Number.isFinite(asset.safetyImprovement) ? asset.safetyImprovement : 0;
+  const userDelayCost = Number.isFinite(asset.userDelayCost) ? asset.userDelayCost : 0;
+  const trafficVolume = Number.isFinite(asset.trafficVolume) ? asset.trafficVolume : 1;
+  const repairCost = Number.isFinite(asset.repairCost) ? asset.repairCost : 0;
+
+  if (repairCost <= 0) return 0;
+
   // Risk-weighted life extension benefit
-  const riskBenefit = asset.riskScore * asset.lifeExtension * risk;
+  const riskBenefit = riskScore * lifeExtension * risk;
 
   // Safety improvement benefit (scaled by traffic volume)
-  const trafficFactor = Math.log10(Math.max(1, asset.trafficVolume)) / 5;
-  const safetyBenefit = asset.safetyImprovement * trafficFactor * 100 * safety;
+  const trafficFactor = Math.log10(Math.max(1, trafficVolume)) / 5;
+  const safetyBenefit = safetyImprovement * trafficFactor * 100 * safety;
 
   // Avoided user delay cost over the life extension period
-  const delayBenefit = asset.userDelayCost * asset.lifeExtension * delay;
+  const delayBenefit = userDelayCost * lifeExtension * delay;
 
   const totalBenefit = riskBenefit + safetyBenefit + delayBenefit;
 
-  return totalBenefit / asset.repairCost;
+  const bcr = totalBenefit / repairCost;
+  return Number.isFinite(bcr) ? bcr : 0;
 }
 
 /**
@@ -62,20 +73,22 @@ export function benefitCostRatio(asset, weights = {}) {
 export function priorityScore(asset, weights = {}) {
   const { condition: condW = 1.0, risk: riskW = 2.0, traffic: trafW = 1.0 } = weights;
 
-  // Lower condition = higher priority (inverted)
-  const conditionScore = (100 - asset.condition) / 100;
+  const condition = Number.isFinite(asset.condition) ? asset.condition : 100;
+  const riskScore = Number.isFinite(asset.riskScore) ? asset.riskScore : 0;
+  const trafficVolume = Number.isFinite(asset.trafficVolume) ? asset.trafficVolume : 1;
 
-  // Risk score (already 0-1)
-  const riskScore = asset.riskScore;
+  // Lower condition = higher priority (inverted)
+  const conditionScore = (100 - condition) / 100;
 
   // Traffic factor (log scale)
-  const trafficScore = Math.log10(Math.max(1, asset.trafficVolume)) / 6;
+  const trafficScore = Math.log10(Math.max(1, trafficVolume)) / 6;
 
-  return (
+  const score = (
     conditionScore * condW +
     riskScore * riskW +
     trafficScore * trafW
   );
+  return Number.isFinite(score) ? score : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -107,6 +120,8 @@ export function optimizePortfolio(assets, budget, options = {}) {
  * Greedy optimization: sort by BCR descending, select until budget exhausted.
  */
 function bcrGreedyOptimize(assets, budget, weights) {
+  const safeBudget = Number.isFinite(budget) ? budget : 0;
+
   // Compute BCR for each asset
   const scored = assets.map((asset) => ({
     asset,
@@ -123,10 +138,12 @@ function bcrGreedyOptimize(assets, budget, weights) {
   let totalBenefit = 0;
 
   for (const { asset, bcr } of scored) {
-    if (totalCost + asset.repairCost <= budget) {
+    const repairCost = Number.isFinite(asset.repairCost) ? asset.repairCost : 0;
+    if (totalCost + repairCost <= safeBudget) {
       selected.push({ ...asset, bcr, selected: true });
-      totalCost += asset.repairCost;
-      totalBenefit += bcr * asset.repairCost;
+      totalCost += repairCost;
+      const benefit = bcr * repairCost;
+      totalBenefit += Number.isFinite(benefit) ? benefit : 0;
     } else {
       skipped.push({ ...asset, bcr, selected: false, reason: 'budget' });
     }
@@ -137,11 +154,11 @@ function bcrGreedyOptimize(assets, budget, weights) {
     skipped,
     totalCost,
     totalBenefit,
-    remainingBudget: budget - totalCost,
-    budget,
+    remainingBudget: safeBudget - totalCost,
+    budget: safeBudget,
     method: 'bcr-greedy',
     assetCount: selected.length,
-    utilization: totalCost / budget,
+    utilization: safeBudget > 0 ? totalCost / safeBudget : 0,
   };
 }
 
@@ -152,16 +169,21 @@ function bcrGreedyOptimize(assets, budget, weights) {
 function knapsackOptimize(assets, budget, weights) {
   // Discretize: use 0.1 $M as unit
   const unit = 0.1;
-  const capacity = Math.floor(budget / unit);
+  const safeBudget = Number.isFinite(budget) ? budget : 0;
+  const capacity = Math.max(0, Math.floor(safeBudget / unit));
   const n = assets.length;
 
-  // Compute benefit (BCR * cost) for each asset
-  const items = assets.map((asset) => ({
-    asset,
-    cost: Math.ceil(asset.repairCost / unit),
-    benefit: benefitCostRatio(asset, weights) * asset.repairCost,
-    bcr: benefitCostRatio(asset, weights),
-  }));
+  // Compute benefit (BCR * cost) for each asset, guarding against NaN
+  const items = assets.map((asset) => {
+    const repairCost = Number.isFinite(asset.repairCost) ? asset.repairCost : 0;
+    const bcr = benefitCostRatio(asset, weights);
+    return {
+      asset,
+      cost: repairCost > 0 ? Math.ceil(repairCost / unit) : 0,
+      benefit: Number.isFinite(bcr * repairCost) ? bcr * repairCost : 0,
+      bcr,
+    };
+  });
 
   // DP table: dp[i][c] = max benefit using first i items with capacity c
   // Use rolling array to save memory
@@ -198,19 +220,22 @@ function knapsackOptimize(assets, budget, weights) {
     }
   }
 
-  const totalCost = selected.reduce((s, a) => s + a.repairCost, 0);
-  const totalBenefit = selected.reduce((s, a) => s + a.bcr * a.repairCost, 0);
+  const totalCost = selected.reduce((s, a) => s + (Number.isFinite(a.repairCost) ? a.repairCost : 0), 0);
+  const totalBenefit = selected.reduce((s, a) => {
+    const b = a.bcr * (Number.isFinite(a.repairCost) ? a.repairCost : 0);
+    return s + (Number.isFinite(b) ? b : 0);
+  }, 0);
 
   return {
     selected,
     skipped,
     totalCost,
     totalBenefit,
-    remainingBudget: budget - totalCost,
-    budget,
+    remainingBudget: safeBudget - totalCost,
+    budget: safeBudget,
     method: 'knapsack-dp',
     assetCount: selected.length,
-    utilization: totalCost / budget,
+    utilization: safeBudget > 0 ? totalCost / safeBudget : 0,
   };
 }
 
@@ -262,13 +287,18 @@ export function portfolioRisk(assets) {
   let totalWeight = 0;
 
   for (const asset of assets) {
-    const weight = Math.max(1, asset.trafficVolume);
-    const risk = (asset.riskScore * (100 - asset.condition)) / 100;
+    const trafficVolume = Number.isFinite(asset.trafficVolume) ? asset.trafficVolume : 1;
+    const riskScore = Number.isFinite(asset.riskScore) ? asset.riskScore : 0;
+    const condition = Number.isFinite(asset.condition) ? asset.condition : 100;
+    const weight = Math.max(1, trafficVolume);
+    const risk = (riskScore * (100 - condition)) / 100;
     totalRisk += risk * weight;
     totalWeight += weight;
   }
 
-  return totalRisk / totalWeight;
+  if (totalWeight <= 0) return 0;
+  const result = totalRisk / totalWeight;
+  return Number.isFinite(result) ? result : 0;
 }
 
 /**
@@ -291,7 +321,7 @@ export function riskReduction(assets, selectedIds) {
     before: beforeRisk,
     after: afterRisk,
     reduction: beforeRisk - afterRisk,
-    reductionPercent: ((beforeRisk - afterRisk) / beforeRisk) * 100,
+    reductionPercent: beforeRisk > 0 ? ((beforeRisk - afterRisk) / beforeRisk) * 100 : 0,
   };
 }
 
